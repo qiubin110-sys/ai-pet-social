@@ -7,6 +7,7 @@ import { RoomEngine } from './core/room-engine.js';
 import { createProvider } from './llm/provider.js';
 import { JsonStore } from './store/json-store.js';
 import { httpError } from './core/errors.js';
+import { computeCompanionDays, shanghaiDay } from './core/daily.js';
 import {
   LIMITS,
   moderationCategory,
@@ -123,9 +124,14 @@ export function createApp(options = {}) {
   const provider = options.provider || createProvider(options.env || (typeof process !== 'undefined' ? process.env : {}));
   const turnDelayMs = options.turnDelayMs ?? 700;
   const maxTurns = options.maxTurns ?? 6;
+  const now = typeof options.now === 'function' ? options.now : () => Date.now();
 
   const saved = options.reset || !persist ? null : store.load();
   let onboarded = Boolean(saved && saved.onboarded === true);
+  let onboardedAt = typeof saved?.onboardedAt === 'string' && saved.onboardedAt ? saved.onboardedAt : null;
+  let settings = { autoVisit: saved?.settings?.autoVisit !== false };
+  let daily = saved?.daily && typeof saved.daily === 'object' ? saved.daily : null;
+  let lastOpenedDay = typeof saved?.lastOpenedDay === 'string' ? saved.lastOpenedDay : '';
   const ownerAgentId = saved?.ownerAgentId || newId('agent');
 
   // ---------- 载入用户自己的宠物与房间；顺手清掉历史版本遗留的预置角色/房间 ----------
@@ -229,6 +235,10 @@ export function createApp(options = {}) {
     version: 1,
     savedAt: new Date().toISOString(),
     onboarded,
+    onboardedAt,
+    settings: { autoVisit: settings.autoVisit !== false },
+    daily,
+    lastOpenedDay,
     ownerAgentId,
     agents: [...agents.values()],
     rooms: registry.rooms,
@@ -268,6 +278,12 @@ export function createApp(options = {}) {
 
   function snapshot() {
     const ownerCard = agents.get(ownerAgentId) || createOwnerAgent(ownerAgentId);
+    if (onboarded) {
+      const firstEvent = journal.events.find((e) => e && e.ts);
+      const since = onboardedAt || firstEvent?.ts || new Date(now()).toISOString();
+      ownerCard.companionDays = computeCompanionDays(since, now());
+    }
+    const today = shanghaiDay(now());
     const primaryRoomId = primaryRoomIdNow();
     const activeRoomId = registry.get(engine.activeRoomId) ? engine.activeRoomId : primaryRoomId;
     const rooms = registry.rooms.map((room) => {
@@ -311,7 +327,39 @@ export function createApp(options = {}) {
       events,
       summary: engine.latestSummary(activeRoomId),
       activeChatting: engine.isChatting(activeRoomId),
+      settings: { autoVisit: settings.autoVisit !== false },
+      daily: daily && daily.day === today ? daily : null,
     };
+  }
+
+  function updateSettings(input = {}) {
+    input = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+    if (input.autoVisit !== undefined) {
+      if (typeof input.autoVisit !== 'boolean') throw httpError(400, '开关参数不正确');
+      settings.autoVisit = input.autoVisit;
+      journal.append('settings.updated', { autoVisit: settings.autoVisit }, { scope: 'system' });
+      saveSoon();
+    }
+    return snapshot();
+  }
+
+  function getInternalMeta() {
+    return {
+      settings: { autoVisit: settings.autoVisit !== false },
+      daily,
+      lastOpenedDay,
+      onboardedAt,
+    };
+  }
+
+  function setDaily(next) {
+    daily = next && typeof next === 'object' ? next : null;
+    saveSoon();
+  }
+
+  function setLastOpenedDay(day) {
+    lastOpenedDay = String(day || '');
+    saveSoon();
   }
 
   async function searchRooms(q) {
@@ -382,6 +430,10 @@ export function createApp(options = {}) {
     owner.name = petName;
     owner.avatar = avatar;
     owner.companionDays = 1;
+    onboardedAt = new Date(now()).toISOString();
+    daily = null;
+    lastOpenedDay = shanghaiDay(now());
+    settings = { autoVisit: true };
     owner.location = 'home';
     owner.skills = [...CORE_SKILL_IDS];
     owner.memory = { personal: [], relationships: {} };
@@ -446,6 +498,10 @@ export function createApp(options = {}) {
     journal.events = [];
     journal.seq = 0;
     onboarded = false;
+    onboardedAt = null;
+    daily = null;
+    lastOpenedDay = '';
+    settings = { autoVisit: true };
     registry.rooms = [createPrimaryRoom(ownerAgentId)];
     agents.clear();
     const freshOwner = createOwnerAgent(ownerAgentId);
@@ -587,6 +643,10 @@ export function createApp(options = {}) {
     chat,
     completeOnboarding,
     updatePetProfile,
+    updateSettings,
+    getInternalMeta,
+    setDaily,
+    setLastOpenedDay,
     upsertRemoteRoom,
     reset,
     flush,

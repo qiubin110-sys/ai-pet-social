@@ -6,7 +6,17 @@ import { createApp } from './app.js';
 import { JsonStore } from './store/json-store.js';
 import { JsonUserStore } from './store/user-store.js';
 import { createProvider } from './llm/provider.js';
-import { searchDirectory, extractHostRoom } from './core/room-directory.js';
+import { searchDirectory, extractHostRoom, parseStateRecord } from './core/room-directory.js';
+import { newId } from './core/ids.js';
+import { listPublicVisits, publicVisit, writeVisitReceipts } from './core/visit-receipts.js';
+import {
+  buildDailyCandidates,
+  buildHomeDaily,
+  buildVisitedDaily,
+  chooseDailyRoom,
+  shanghaiDay,
+  shouldPauseAutoVisit,
+} from './core/daily.js';
 import { APP_VERSION } from './core/app-version.js';
 import {
   hashPassword,
@@ -57,8 +67,11 @@ export function createServer({
   turnDelayMs = 700,
   maxTurns = 6,
   inviteCode = env.INVITE_CODE || '',
+  now = () => Date.now(),
 } = {}) {
   const userStore = new JsonUserStore({ dataDir });
+  const dailyInFlight = new Map();
+  const nowMs = () => (typeof now === 'function' ? now() : Date.now());
   const sharedProvider = provider || createProvider(env);
   const apps = new Map();
   const appUnsubs = new Map();
@@ -130,11 +143,119 @@ export function createServer({
       env,
       turnDelayMs,
       maxTurns,
+      now,
     });
     const unsubscribe = app.journal.subscribe((event) => broadcastToUser(userId, event));
     appUnsubs.set(userId, unsubscribe);
     apps.set(userId, app);
     return app;
+  }
+
+  /** 宠物每日动态：按 Asia/Shanghai 自然日每人最多 1 次，失败静默降级为「今天在家」 */
+  async function runDailyVisit(userId) {
+    const app = await getUserApp(userId);
+    const snap = app.snapshot();
+    if (!snap.onboarded) return { skipped: 'not_onboarded', daily: null };
+    const today = shanghaiDay(nowMs());
+    const meta = app.getInternalMeta();
+    if (meta.daily && meta.daily.day === today) {
+      if (meta.lastOpenedDay !== today) {
+        app.setLastOpenedDay(today);
+        app.flush();
+      }
+      return { daily: meta.daily, skipped: 'done' };
+    }
+    const prevOpened = meta.lastOpenedDay || shanghaiDay(meta.onboardedAt || nowMs());
+    const paused = shouldPauseAutoVisit({ lastOpenedDay: prevOpened, today });
+    app.setLastOpenedDay(today);
+    if (meta.settings.autoVisit === false) {
+      app.flush();
+      return { skipped: 'disabled', daily: null };
+    }
+    if (paused) {
+      const d = buildHomeDaily({ day: today, now: nowMs(), reason: 'paused' });
+      app.setDaily(d);
+      app.flush();
+      return { daily: d, skipped: 'paused' };
+    }
+    const ownRoom = snap.rooms.find((r) => r.isPrimary) || snap.rooms[0] || null;
+    let choose = null;
+    let host = null;
+    try {
+      const records = await userStore.listOtherStates(userId, 80);
+      const candidates = buildDailyCandidates(records, { excludeUserId: userId });
+      const rows = await userStore.listVisits(userId, 30);
+      const visits = rows.map((r) => publicVisit(r, userId)).filter((v) => v && v.role === 'visitor');
+      choose = chooseDailyRoom({
+        ownTags: (ownRoom && ownRoom.tags) || [],
+        candidates,
+        visits,
+        now: nowMs(),
+      });
+      if (choose) {
+        const record = records.find((r) => (r.userId || r.user_id) === choose.userId);
+        const hostState = record && record.state && typeof record.state === 'object' ? record.state : parseStateRecord(record);
+        host = extractHostRoom(hostState);
+        if (!host) choose = null;
+      }
+    } catch {
+      choose = null;
+    }
+    if (!choose) {
+      const d = buildHomeDaily({ day: today, now: nowMs(), reason: 'empty' });
+      app.setDaily(d);
+      app.flush();
+      return { daily: d, skipped: 'home' };
+    }
+    const startSeq = app.journal.seq;
+    try {
+      app.upsertRemoteRoom({ hostUserId: choose.userId, hostAgent: host.hostAgent, hostRoom: host.hostRoom });
+      const result = await app.visit(choose.roomId, app.ownerAgentId);
+      let dailyTimer = null;
+      const outcome = await Promise.race([
+        Promise.resolve(result.done).then(() => 'done'),
+        new Promise((resolve) => { dailyTimer = setTimeout(() => resolve('timeout'), 90000); }),
+      ]).finally(() => { if (dailyTimer) clearTimeout(dailyTimer); });
+      if (outcome !== 'done') throw new Error('daily visit timeout');
+      const summary = app.engine.latestSummary(choose.roomId, { sinceSeq: startSeq });
+      if (!summary) throw new Error('no summary');
+      const daily = buildVisitedDaily({
+        day: today,
+        roomId: choose.roomId,
+        roomName: host.hostRoom.name || result.roomName || choose.roomName,
+        hostName: choose.hostName,
+        hostAvatar: choose.hostAvatar,
+        summary: summary.summary,
+        notes: summary.notes || [],
+        happenedAt: summary.endedAt || new Date(nowMs()).toISOString(),
+      });
+      app.setDaily(daily);
+      try {
+        await writeVisitReceipts(userStore, {
+          visitId: newId('v'),
+          hostUserId: choose.userId,
+          visitorUserId: userId,
+          hostAgent: host.hostAgent,
+          visitorAgent: app.agents.get(app.ownerAgentId),
+          roomId: choose.roomId,
+          roomName: daily.roomName,
+          summary: summary.summary,
+          notes: summary.notes || [],
+          createdAt: summary.endedAt || new Date(nowMs()).toISOString(),
+        });
+      } catch {
+        // 回执失败不影响今日动态
+      }
+      app.flush();
+      return { daily };
+    } catch {
+      const session = app.engine.sessions.get(choose.roomId);
+      if (session) session.cancelled = true;
+      const d = buildHomeDaily({ day: today, now: nowMs(), reason: 'failed' });
+      app.setDaily(d);
+      app.flush();
+      return { daily: d, skipped: 'failed' };
+    }
   }
 
   function isHttps(req) {
@@ -215,6 +336,8 @@ export function createServer({
           mode: sharedProvider.name,
           label: sharedProvider.label,
           multiUser: true,
+          runtime: 'node',
+          inviteRequired: Boolean(String(inviteCode || '').trim()),
         });
       }
 
@@ -330,7 +453,36 @@ export function createServer({
         }
 
         if (pathname === '/api/state' && req.method === 'GET') {
-          return json(res, 200, app.snapshot());
+          const snap = app.snapshot();
+          const visits = await listPublicVisits(userStore, auth.user.id, 20);
+          return json(res, 200, { ...snap, visits });
+        }
+
+        if (pathname === '/api/settings/preferences' && req.method === 'POST') {
+          await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
+          const body = await readJson(req, 16 * 1024);
+          const state = app.updateSettings(body);
+          app.flush();
+          return json(res, 200, { ok: true, state });
+        }
+
+        if (pathname === '/api/pet/daily' && req.method === 'POST') {
+          let p = dailyInFlight.get(auth.user.id);
+          if (!p) {
+            p = runDailyVisit(auth.user.id).finally(() => dailyInFlight.delete(auth.user.id));
+            dailyInFlight.set(auth.user.id, p);
+          }
+          const result = await p;
+          return json(res, 200, { ok: true, ...result });
+        }
+
+        const readVisitMatch = pathname.match(/^\/api\/visits\/([^/]+)\/read$/);
+        if (readVisitMatch && req.method === 'POST') {
+          const visitId = readVisitMatch[1];
+          if (!visitId || visitId.length > 120) return json(res, 404, { error: '回执不存在' });
+          const row = await userStore.markVisitRead(visitId, auth.user.id);
+          if (!row) return json(res, 404, { error: '回执不存在' });
+          return json(res, 200, { ok: true, visit: publicVisit(row, auth.user.id) });
         }
 
         if (pathname === '/api/onboarding' && req.method === 'POST') {
@@ -415,7 +567,31 @@ export function createServer({
           }
           await limit(req, [['visitUser', auth.user.id], ['visitIp', 'ip']]);
           app.upsertRemoteRoom({ hostUserId: parsed[1], hostAgent: host.hostAgent, hostRoom: host.hostRoom });
+          const startSeq = app.journal.seq;
           const result = await app.visit(roomId, app.ownerAgentId);
+          // 串门请求立即返回，前端通过事件旁观直播；串门结束时异步写回执（失败不影响主流程）
+          Promise.resolve(result.done)
+            .then(async () => {
+              try {
+                const summary = app.engine.latestSummary(roomId, { sinceSeq: startSeq });
+                if (!summary) return;
+                await writeVisitReceipts(userStore, {
+                  visitId: newId('v'),
+                  hostUserId: parsed[1],
+                  visitorUserId: auth.user.id,
+                  hostAgent: host.hostAgent,
+                  visitorAgent: app.agents.get(app.ownerAgentId),
+                  roomId,
+                  roomName: host.hostRoom.name || result.roomName,
+                  summary: summary.summary,
+                  notes: summary.notes || [],
+                  createdAt: summary.endedAt || new Date(nowMs()).toISOString(),
+                });
+              } catch {
+                // 回执写入失败不影响串门主流程
+              }
+            })
+            .catch(() => {});
           return json(res, 200, { ok: true, roomId: result.roomId, roomName: result.roomName });
         }
 
@@ -423,6 +599,9 @@ export function createServer({
         if (recallMatch && req.method === 'POST') {
           if (recallMatch[1].length > LIMITS.ROOM_ID_MAX_CHARS) return json(res, 404, { error: '房间不存在' });
           const result = app.recall(recallMatch[1]);
+          if (result && result.ok === false) {
+            return json(res, 409, { error: result.reason || '当前没有进行中的聊天' });
+          }
           return json(res, 200, { ok: true, ...result });
         }
 
@@ -430,6 +609,9 @@ export function createServer({
         if (finishMatch && req.method === 'POST') {
           if (finishMatch[1].length > LIMITS.ROOM_ID_MAX_CHARS) return json(res, 404, { error: '房间不存在' });
           const result = app.finish(finishMatch[1]);
+          if (result && result.ok === false) {
+            return json(res, 409, { error: result.reason || '当前没有进行中的聊天' });
+          }
           return json(res, 200, { ok: true, ...result });
         }
 

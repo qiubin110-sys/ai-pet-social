@@ -239,6 +239,11 @@
             <div class="members" id="roomMembers"></div>
           </div>
 
+          <div class="card visitors-book-card">
+            <div class="card-head"><span>访客簿</span> <button class="text-btn" data-go="friends" id="openFriendsBtn">朋友 ›</button></div>
+            <div id="visitorsBook"></div>
+          </div>
+
           <div class="card">
             <div class="card-head">房间规则 <em>由 <span id="roomRulesOwner">它</span> 执行</em></div>
             <div class="rules" id="roomRules"></div>
@@ -272,6 +277,7 @@
           </header>
 
           <div class="watch-hint" id="watchHint">你不需要回复，安静看着就好</div>
+          <div class="watch-empty" id="watchEmpty" hidden></div>
           <div class="watch-feed" id="watchFeed"></div>
           <div class="watch-actions">
             <button class="watch-btn" id="watchPauseBtn">⏸ 暂停旁观</button>
@@ -279,6 +285,18 @@
             <button class="watch-btn" id="finishBtn">🌙 收尾并总结</button>
           </div>
           <div class="summary" id="watchSummary" hidden></div>
+        </section>
+
+        <!-- ===== 朋友（子页，不占底部 tab） ===== -->
+        <section class="view" data-view="friends">
+          <header class="page-head">
+            <div>
+              <div class="eyebrow">朋友</div>
+              <h1 class="title">认识的朋友</h1>
+            </div>
+            <button class="text-btn" data-go="room">‹ 回房间</button>
+          </header>
+          <div id="friendsList"></div>
         </section>
 
         <!-- ===== 设置 ===== -->
@@ -316,6 +334,18 @@
               <button type="button" class="ob-avatar settings-avatar" data-avatar="⭐">⭐</button>
             </div>
             <button class="primary-btn settings-btn" id="savePetBtn">保存宠物资料</button>
+          </div>
+
+          <div class="card settings-card">
+            <div class="card-head">宠物动态</div>
+            <div class="settings-row">
+              <div>
+                <b>每天自己出门串门</b>
+                <small>打开 App 时，它每天最多自己去一个公开房间；关掉就只待在家</small>
+              </div>
+              <button type="button" class="switch-btn" id="autoVisitToggle" role="switch" aria-checked="true">开</button>
+            </div>
+            <button class="ghost-btn settings-btn" data-go="friends" id="settingsFriendsBtn">看看认识的朋友</button>
           </div>
 
           <div class="card settings-card">

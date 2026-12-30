@@ -1,0 +1,482 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createServer } from '../src/server.js';
+import { JsonUserStore } from '../src/store/user-store.js';
+import { buildVisitReceipts, parseVisitRow, publicVisit } from '../src/core/visit-receipts.js';
+import {
+  buildDailyCandidates,
+  buildHomeDaily,
+  chooseDailyRoom,
+  computeCompanionDays,
+  shanghaiDay,
+  shouldPauseAutoVisit,
+} from '../src/core/daily.js';
+import { createApp } from '../src/app.js';
+
+function cookieFrom(res) {
+  const raw = res.headers.getSetCookie ? res.headers.getSetCookie() : [res.headers.get('set-cookie') || ''];
+  const line = raw.find((c) => c.startsWith('pet_session='));
+  return line ? line.split(';')[0] : '';
+}
+
+async function api(base, pathname, { method = 'GET', cookie = '', body } = {}) {
+  const res = await fetch(base + pathname, {
+    method,
+    headers: {
+      ...(cookie ? { Cookie: cookie } : {}),
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  return { res, data, cookie: cookieFrom(res) };
+}
+
+async function registerOnboard(base, username, { petName = '团子', theme = 'study', roomName = '' } = {}) {
+  const reg = await api(base, '/api/auth/register', { method: 'POST', body: { username, password: 'secret123' } });
+  assert.equal(reg.res.status, 200, `register ${username}: ${JSON.stringify(reg.data)}`);
+  const ob = await api(base, '/api/onboarding', {
+    method: 'POST',
+    cookie: reg.cookie,
+    body: {
+      petName,
+      avatar: '🐱',
+      personality: 'curious',
+      theme,
+      roomName: roomName || `${petName}的书房`,
+    },
+  });
+  assert.equal(ob.res.status, 200, `onboarding ${username}: ${JSON.stringify(ob.data)}`);
+  return { cookie: reg.cookie, userId: reg.data.user.id, state: ob.data.state };
+}
+
+function makeSpyProvider() {
+  const calls = { chatOwner: 0, roomTurn: 0, summarizeRoom: 0 };
+  const provider = {
+    name: 'spy',
+    label: '测试模型',
+    async chatOwner() {
+      calls.chatOwner += 1;
+      return '好的呀';
+    },
+    async roomTurn({ agent }) {
+      calls.roomTurn += 1;
+      return `${agent.name}：今天聊得真开心`;
+    },
+    async summarizeRoom() {
+      calls.summarizeRoom += 1;
+      return { headline: '聊了聊喜欢的书', points: ['交换了喜欢的书'], shared: ['书'], memory: '记住了朋友喜欢书' };
+    },
+  };
+  return { provider, calls };
+}
+
+async function startTestServer(extra = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-pet-daily-'));
+  const { provider, calls } = extra.provider ? { provider: extra.provider, calls: null } : makeSpyProvider();
+  const serverExtra = { ...extra };
+  delete serverExtra.provider;
+  const instance = createServer({
+    dataDir: dir,
+    provider,
+    turnDelayMs: 0,
+    maxTurns: 2,
+    inviteCode: '',
+    ...serverExtra,
+  });
+  await new Promise((resolve) => instance.server.listen(0, '127.0.0.1', resolve));
+  const { port } = instance.server.address();
+  return {
+    base: `http://127.0.0.1:${port}`,
+    dir,
+    calls,
+    provider,
+    close: async () => {
+      await instance.close().catch(() => {});
+      fs.rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+async function waitFor(fn, { timeoutMs = 3000, intervalMs = 30 } = {}) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const value = await fn();
+    if (value) return value;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  throw new Error('waitFor timeout');
+}
+
+test('回执幂等、按用户裁剪 30 条、归属权限与隐私字段', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-pet-receipt-'));
+  try {
+    const store = new JsonUserStore({ dataDir: dir });
+    const payload = {
+      visitId: 'v_test_1',
+      hostUserId: 'usr_host',
+      visitorUserId: 'usr_guest',
+      hostAgent: { name: '测试豆', avatar: '🐱' },
+      visitorAgent: { name: '汤圆', avatar: '🐰' },
+      roomId: 'ext:usr_host:room_1',
+      roomName: '测试豆的云朵客厅',
+      summary: { headline: '聊了聊天气', points: ['天气晴'], shared: ['茶'], memory: '记住了测试豆' },
+      notes: [{ text: '喜欢雨天', byName: '测试豆', ts: '2026-12-31T00:00:00.000Z' }],
+      createdAt: '2026-12-31T00:00:01.000Z',
+    };
+    const rows = buildVisitReceipts(payload);
+    assert.equal(rows.length, 2);
+    // 重复写入不重复插入
+    await store.insertVisitReceipt(rows[0]);
+    await store.insertVisitReceipt(rows[0]);
+    await store.insertVisitReceipt(rows[1]);
+    await store.insertVisitReceipt(rows[1]);
+    const hostList = await store.listVisits('usr_host', 50);
+    const guestList = await store.listVisits('usr_guest', 50);
+    assert.equal(hostList.length, 1);
+    assert.equal(guestList.length, 1);
+
+    // 隐私边界：只有摘要、共享笔记、公开名片，不带 transcript / 个人记忆
+    const publicHost = publicVisit(hostList[0], 'usr_host');
+    assert.equal(publicHost.role, 'host');
+    assert.equal(publicHost.visitorName, '汤圆');
+    assert.equal(publicHost.hostName, '测试豆');
+    assert.deepEqual(publicHost.notes.map((n) => n.text), ['喜欢雨天']);
+    assert.ok(!('transcript' in publicHost));
+    assert.ok(!('personal' in publicHost));
+    assert.ok(!JSON.stringify(publicHost).includes('personal'));
+    assert.ok(!JSON.stringify(publicHost).includes('transcript'));
+    const rawRow = JSON.stringify(parseVisitRow(hostList[0]));
+    assert.ok(!rawRow.includes('transcript'));
+
+    // 归属权限：别人不能标记我的回执，属于自己的可以已读且两视角独立
+    assert.equal(await store.markVisitRead(rows[0].id, 'usr_other'), null);
+    assert.equal(await store.markVisitRead(rows[0].id, 'usr_guest'), null);
+    const readHost = await store.markVisitRead(rows[0].id, 'usr_host');
+    assert.ok(readHost.readAt);
+    assert.equal((await store.listVisits('usr_guest', 50))[0].readAt, null);
+    const readGuest = await store.markVisitRead(rows[1].id, 'usr_guest');
+    assert.ok(readGuest.readAt);
+
+    // 每用户裁剪到最近 30 条（按时间新的保留）
+    for (let i = 0; i < 35; i += 1) {
+      const at = new Date(Date.parse('2027-01-01T00:00:00.000Z') + i * 1000).toISOString();
+      const batch = buildVisitReceipts({
+        ...payload,
+        visitId: `v_trim_${i}`,
+        createdAt: at,
+      });
+      await store.insertVisitReceipt(batch[0]);
+    }
+    const trimmed = await store.listVisits('usr_host', 50);
+    assert.equal(trimmed.length, 30);
+    const ids = trimmed.map((r) => r.id);
+    assert.ok(ids.includes('visit:v_trim_34:host'));
+    assert.ok(!ids.includes('visit:v_trim_0:host'));
+    assert.ok(!ids.includes('visit:v_test_1:host'));
+    // 其他用户不受影响
+    assert.equal((await store.listVisits('usr_guest', 50)).length, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('串门结束写回执：房主访客各一条、不改房主 user_states、归属已读独立', async () => {
+  const srv = await startTestServer({ maxTurns: 6 });
+  try {
+    const alice = await registerOnboard(srv.base, 'alice', { petName: '测试豆', theme: 'cloud', roomName: '测试豆的云朵客厅' });
+    const bobby = await registerOnboard(srv.base, 'bobby', { petName: '汤圆', theme: 'study', roomName: '汤圆的书房' });
+    await api(srv.base, '/api/chat', { method: 'POST', cookie: bobby.cookie, body: { text: '只想告诉主人的秘密：ABCDEFG' } });
+
+    const hostStatePath = path.join(srv.dir, 'users', `${alice.userId}.json`);
+    const hostStateBefore = fs.readFileSync(hostStatePath, 'utf8');
+    const roomId = `ext:${alice.userId}:${alice.state.primaryRoomId}`;
+    const visit = await api(srv.base, `/api/rooms/${encodeURIComponent(roomId)}/visit`, {
+      method: 'POST',
+      cookie: bobby.cookie,
+      body: {},
+    });
+    assert.equal(visit.res.status, 200, JSON.stringify(visit.data));
+
+    // 等串门结束并写回执
+    const hostVisits = await waitFor(async () => {
+      const st = await api(srv.base, '/api/state', { cookie: alice.cookie });
+      const list = (st.data.visits || []).filter((v) => v.role === 'host');
+      return list.length ? list : null;
+    });
+    const hostReceipt = hostVisits[0];
+    assert.equal(hostReceipt.unread, true);
+    assert.equal(hostReceipt.friendName, '汤圆');
+    assert.ok(hostReceipt.summary.headline.includes('聊了聊') || hostReceipt.summary.headline.length > 0);
+    assert.ok(hostReceipt.notes.length >= 1, '应带上本场串门的共享笔记');
+    assert.ok(!JSON.stringify(hostReceipt).includes('ABCDEFG'), '回执不能带访客个人记忆');
+
+    const guestSt = await api(srv.base, '/api/state', { cookie: bobby.cookie });
+    const guestReceipt = (guestSt.data.visits || []).find((v) => v.role === 'visitor');
+    assert.ok(guestReceipt);
+    assert.equal(guestReceipt.roomName, '测试豆的云朵客厅');
+    assert.equal(guestReceipt.hostName, '测试豆');
+    assert.equal(guestReceipt.unread, true);
+
+    // 房主 user_states 文件不被回执写入改动
+    assert.equal(fs.readFileSync(hostStatePath, 'utf8'), hostStateBefore);
+
+    // 归属权限：访客不能标记房主的回执，房主可标记自己的；两边已读互不影响
+    const deny = await api(srv.base, `/api/visits/${encodeURIComponent(hostReceipt.id)}/read`, {
+      method: 'POST',
+      cookie: bobby.cookie,
+      body: {},
+    });
+    assert.equal(deny.res.status, 404);
+    const okRead = await api(srv.base, `/api/visits/${encodeURIComponent(hostReceipt.id)}/read`, {
+      method: 'POST',
+      cookie: alice.cookie,
+      body: {},
+    });
+    assert.equal(okRead.res.status, 200);
+    assert.ok(okRead.data.visit.readAt);
+    const guestSt2 = await api(srv.base, '/api/state', { cookie: bobby.cookie });
+    assert.ok(guestSt2.data.visits.find((v) => v.role === 'visitor').unread, '房主已读不应影响访客视角');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('每日动态纯规则：自然日、暂停、陪伴天数、选房（标签重合、24h 排除、暂不接待）', () => {
+  assert.equal(shanghaiDay('2026-12-31T15:59:59Z'), '2026-12-31');
+  assert.equal(shanghaiDay('2026-12-31T16:00:00Z'), '2027-01-01');
+  assert.equal(shouldPauseAutoVisit({ lastOpenedDay: '2027-01-01', today: '2027-01-05' }), true);
+  assert.equal(shouldPauseAutoVisit({ lastOpenedDay: '2027-01-01', today: '2027-01-04' }), false);
+  assert.equal(shouldPauseAutoVisit({ lastOpenedDay: '', today: '2027-01-05' }), false);
+  assert.equal(computeCompanionDays('2026-12-30T02:00:00Z', Date.parse('2027-01-01T02:00:00Z')), 3);
+  assert.equal(computeCompanionDays('2026-12-31T02:00:00Z', Date.parse('2026-12-31T10:00:00Z')), 1);
+
+  const now = Date.parse('2027-01-01T04:00:00Z');
+  const candidates = [
+    { roomId: 'r_low', roomName: '低重合', hostName: 'A', admission: 'knock', tags: ['茶'], lastActiveAt: '2027-01-01T03:00:00Z' },
+    { roomId: 'r_high_recent', roomName: '刚去过', hostName: 'B', admission: 'open', tags: ['书', '音乐', '夜聊'], lastActiveAt: '2027-01-01T03:30:00Z' },
+    { roomId: 'r_closed', roomName: '暂不接待', hostName: 'C', admission: 'closed', tags: ['书', '音乐', '夜聊', '安静'], lastActiveAt: '2027-01-01T03:40:00Z' },
+    { roomId: 'r_high_ok', roomName: '高重合', hostName: 'D', admission: 'knock', tags: ['书', '音乐', '夜聊', '安静'], lastActiveAt: '2026-12-31T20:00:00Z' },
+  ];
+  const visits = [{ roomId: 'r_high_recent', createdAt: new Date(now - 60 * 60 * 1000).toISOString() }];
+  const picked = chooseDailyRoom({ ownTags: ['书', '音乐', '夜聊', '安静'], candidates, visits, now });
+  assert.equal(picked.roomId, 'r_high_ok');
+  // 超过 24 小时可以去
+  const pickedLater = chooseDailyRoom({
+    ownTags: ['书', '音乐', '夜聊', '安静'],
+    candidates: candidates.filter((c) => c.roomId === 'r_high_recent'),
+    visits: [{ roomId: 'r_high_recent', createdAt: new Date(now - 25 * 60 * 60 * 1000).toISOString() }],
+    now,
+  });
+  assert.equal(pickedLater.roomId, 'r_high_recent');
+  // 无房返回 null
+  assert.equal(chooseDailyRoom({ ownTags: ['书'], candidates: [], visits: [], now }), null);
+
+  // 候选构建：排除自己、未 onboarding、私密/不可见房间
+  const a = createApp({ persist: false });
+  a.completeOnboarding({ petName: '小书', avatar: '🐱', personality: 'curious', theme: 'study', roomName: '小书的书房' });
+  const stateA = a.serialize();
+  const stateB = JSON.parse(JSON.stringify(stateA));
+  stateB.ownerAgentId = 'agent_b';
+  stateB.agents = stateB.agents.map((x) => ({ ...x, id: x.id === stateA.ownerAgentId ? 'agent_b' : x.id }));
+  stateB.rooms[0].ownerAgentId = 'agent_b';
+  stateB.rooms[0].visibility = 'private';
+  const built = buildDailyCandidates([{ userId: 'usr_a', state: stateA }, { userId: 'usr_b', state: stateB }], { excludeUserId: 'usr_a' });
+  assert.equal(built.length, 0, '自己与私密房间不应进入候选');
+  const builtSelf = buildDailyCandidates([{ userId: 'usr_a', state: stateA }], { excludeUserId: 'usr_other' });
+  assert.equal(builtSelf.length, 1);
+  assert.equal(builtSelf[0].roomId, `ext:usr_a:${stateA.rooms[0].id}`);
+});
+
+test('每日动态：无房降级不调模型、同一天幂等、不占手动串门限流、选房优先标签重合并写回执', async () => {
+  const clock = { now: Date.parse('2026-12-31T04:00:00Z') };
+  const srv = await startTestServer({ now: () => clock.now });
+  try {
+    // 只有自己：无房可去 → 今天在家，不调模型
+    const alice = await registerOnboard(srv.base, 'alice', { petName: '小书', theme: 'study', roomName: '小书的书房' });
+    const first = await api(srv.base, '/api/pet/daily', { method: 'POST', cookie: alice.cookie, body: {} });
+    assert.equal(first.res.status, 200);
+    assert.equal(first.data.ok, true);
+    assert.equal(first.data.daily.status, 'home');
+    assert.equal(first.data.daily.day, '2026-12-31');
+    assert.equal(srv.calls.roomTurn, 0);
+    assert.equal(srv.calls.summarizeRoom, 0);
+    const again = await api(srv.base, '/api/pet/daily', { method: 'POST', cookie: alice.cookie, body: {} });
+    assert.equal(again.data.daily.happenedAt, first.data.daily.happenedAt);
+    assert.equal(srv.calls.roomTurn, 0);
+  } finally {
+    await srv.close();
+  }
+
+  const clock2 = { now: Date.parse('2026-12-31T04:00:00Z') };
+  const srv2 = await startTestServer({
+    now: () => clock2.now,
+    env: {
+      RATE_LIMITS_JSON: JSON.stringify({
+        visitUser: { limit: 1, windowMs: 60000 },
+        visitIp: { limit: 100, windowMs: 60000 },
+      }),
+    },
+  });
+  try {
+    const alice = await registerOnboard(srv2.base, 'alice', { petName: '小书', theme: 'study', roomName: '小书的书房' });
+    // 云朵房间标签只重合「音乐」；同主题书房重合度更高
+    const cloud = await registerOnboard(srv2.base, 'cloudy', { petName: '小云', theme: 'cloud', roomName: '小云的云朵客厅' });
+    const study = await registerOnboard(srv2.base, 'study', { petName: '阿书', theme: 'study', roomName: '阿书的书房' });
+    assert.ok(cloud.userId && study.userId);
+
+    const daily = await api(srv2.base, '/api/pet/daily', { method: 'POST', cookie: alice.cookie, body: {} });
+    assert.equal(daily.res.status, 200);
+    assert.equal(daily.data.daily.status, 'visited');
+    assert.equal(daily.data.daily.hostName, '阿书', '应优先选标签重合度更高的房间');
+    assert.equal(daily.data.daily.roomName, '阿书的书房');
+    assert.ok(daily.data.daily.summary.headline);
+    assert.ok(srv2.calls.roomTurn > 0);
+
+    // 同一天再次请求：幂等，不重复出门
+    const turnsAfterFirst = srv2.calls.roomTurn;
+    const sameDay = await api(srv2.base, '/api/pet/daily', { method: 'POST', cookie: alice.cookie, body: {} });
+    assert.equal(sameDay.data.skipped, 'done');
+    assert.equal(sameDay.data.daily.happenedAt, daily.data.daily.happenedAt);
+    assert.equal(srv2.calls.roomTurn, turnsAfterFirst);
+
+    // /api/state 带今日动态、陪伴天数和回执；房主访客簿也有
+    const stA = await api(srv2.base, '/api/state', { cookie: alice.cookie });
+    assert.equal(stA.data.daily.status, 'visited');
+    assert.equal(stA.data.owner.companionDays, 1);
+    assert.ok((stA.data.visits || []).some((v) => v.role === 'visitor' && v.roomName === '阿书的书房'));
+    const stHost = await api(srv2.base, '/api/state', { cookie: study.cookie });
+    assert.ok((stHost.data.visits || []).some((v) => v.role === 'host' && v.friendName === '小书'));
+
+    // 手动串门限流 visitUser=1：每日动态不占次数，手动第一次仍 200；等它空闲后第二次才 429
+    const roomId = `ext:${study.userId}:${study.state.primaryRoomId}`;
+    const manual1 = await api(srv2.base, `/api/rooms/${encodeURIComponent(roomId)}/visit`, {
+      method: 'POST',
+      cookie: alice.cookie,
+      body: {},
+    });
+    assert.equal(manual1.res.status, 200, JSON.stringify(manual1.data));
+    await waitFor(async () => {
+      const st = await api(srv2.base, '/api/state', { cookie: alice.cookie });
+      return st.data.activeChatting ? null : true;
+    });
+    const manual2 = await api(srv2.base, `/api/rooms/${encodeURIComponent(roomId)}/visit`, {
+      method: 'POST',
+      cookie: alice.cookie,
+      body: {},
+    });
+    assert.equal(manual2.res.status, 429);
+  } finally {
+    await srv2.close();
+  }
+});
+
+test('每日动态：开关关闭不触发；连续 3 天未打开暂停、当天幂等不烧 token、次日恢复', async () => {
+  const clock = { now: Date.parse('2026-12-31T04:00:00Z') };
+  const srv = await startTestServer({ now: () => clock.now });
+  try {
+    const alice = await registerOnboard(srv.base, 'alice', { petName: '小书', theme: 'study', roomName: '小书的书房' });
+    await registerOnboard(srv.base, 'bobby', { petName: '小豆', theme: 'study', roomName: '小豆的书房' });
+
+    // 开关关闭：不发车、不调模型
+    const pref = await api(srv.base, '/api/settings/preferences', {
+      method: 'POST',
+      cookie: alice.cookie,
+      body: { autoVisit: false },
+    });
+    assert.equal(pref.res.status, 200);
+    assert.equal(pref.data.state.settings.autoVisit, false);
+    const disabled = await api(srv.base, '/api/pet/daily', { method: 'POST', cookie: alice.cookie, body: {} });
+    assert.equal(disabled.data.skipped, 'disabled');
+    assert.equal(disabled.data.daily, null);
+    assert.equal(srv.calls.roomTurn, 0);
+    const stOff = await api(srv.base, '/api/state', { cookie: alice.cookie });
+    assert.equal(stOff.data.settings.autoVisit, false);
+
+    // 打开开关：当天正常出门
+    await api(srv.base, '/api/settings/preferences', { method: 'POST', cookie: alice.cookie, body: { autoVisit: true } });
+    const day1 = await api(srv.base, '/api/pet/daily', { method: 'POST', cookie: alice.cookie, body: {} });
+    assert.equal(day1.data.daily.status, 'visited');
+    const turnsDay1 = srv.calls.roomTurn;
+    assert.ok(turnsDay1 > 0);
+
+    // 连续 3 天未打开（相差 4 天）：当天暂停自动串门，不调模型，落一条「今天在家」
+    clock.now = Date.parse('2027-01-04T04:00:00Z');
+    const paused = await api(srv.base, '/api/pet/daily', { method: 'POST', cookie: alice.cookie, body: {} });
+    assert.equal(paused.data.skipped, 'paused');
+    assert.equal(paused.data.daily.status, 'home');
+    assert.equal(paused.data.daily.reason, 'paused');
+    assert.equal(srv.calls.roomTurn, turnsDay1);
+    // 同一天重复请求仍幂等，不会绕开暂停
+    const pausedAgain = await api(srv.base, '/api/pet/daily', { method: 'POST', cookie: alice.cookie, body: {} });
+    assert.equal(pausedAgain.data.skipped, 'done');
+    assert.equal(srv.calls.roomTurn, turnsDay1);
+
+    // 次日恢复自动串门
+    clock.now = Date.parse('2027-01-05T04:00:00Z');
+    const resumed = await api(srv.base, '/api/pet/daily', { method: 'POST', cookie: alice.cookie, body: {} });
+    assert.equal(resumed.data.daily.status, 'visited');
+    assert.ok(srv.calls.roomTurn > turnsDay1);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('体验修复关键逻辑：无会话召回/收尾被拒绝；前端关键修复点存在', async () => {
+  const srv = await startTestServer();
+  try {
+    const alice = await registerOnboard(srv.base, 'alice');
+    const roomId = alice.state.primaryRoomId;
+    const recall = await api(srv.base, `/api/rooms/${encodeURIComponent(roomId)}/recall`, {
+      method: 'POST',
+      cookie: alice.cookie,
+      body: {},
+    });
+    assert.equal(recall.res.status, 409);
+    assert.match(recall.data.error, /没有进行中/);
+    const finish = await api(srv.base, `/api/rooms/${encodeURIComponent(roomId)}/finish`, {
+      method: 'POST',
+      cookie: alice.cookie,
+      body: {},
+    });
+    assert.equal(finish.res.status, 409);
+
+    const health = await api(srv.base, '/api/health');
+    assert.equal(health.data.inviteRequired, false);
+  } finally {
+    await srv.close();
+  }
+
+  const root = process.cwd();
+  const appJs = fs.readFileSync(path.join(root, 'src/web/app.js'), 'utf8');
+  const html = fs.readFileSync(path.join(root, 'src/web/index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'src/web/styles.css'), 'utf8');
+  const schema = fs.readFileSync(path.join(root, 'db/schema.sql'), 'utf8');
+  // ① 访客簿 / 带回的纸条 / 朋友子页
+  assert.ok(html.includes('id="visitorsBook"'));
+  assert.ok(html.includes('data-view="friends"'));
+  assert.ok(appJs.includes('带回的纸条'));
+  assert.ok(appJs.includes('renderVisitorsBook'));
+  assert.ok(appJs.includes('renderFriends'));
+  assert.ok(appJs.includes('/api/visits/'));
+  // ② 每日动态开关与触发
+  assert.ok(html.includes('id="autoVisitToggle"'));
+  assert.ok(appJs.includes('maybeTriggerDaily'));
+  assert.ok(appJs.includes('/api/settings/preferences'));
+  assert.ok(schema.includes('CREATE TABLE IF NOT EXISTS room_visits'));
+  assert.ok(schema.includes('idx_room_visits_host_time') && schema.includes('idx_room_visits_visitor_time'));
+  // ③ 体验修复
+  assert.ok(appJs.includes("input.placeholder = '它正在想…'"));
+  assert.ok(appJs.includes('input.disabled = true'));
+  assert.ok(appJs.includes('applyInviteVisibility'));
+  assert.ok(appJs.includes('inviteRequired'));
+  assert.ok(appJs.includes('decidingProposals'));
+  assert.ok(appJs.includes('watchRoomMeta'));
+  assert.ok(appJs.includes('data-room-id'));
+  assert.ok(appJs.includes('现在没有正在进行的聊天'));
+  assert.ok(css.includes('.tab .dot[hidden]'));
+  assert.ok(css.includes('@media (max-height: 920px)'));
+});

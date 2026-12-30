@@ -64,3 +64,23 @@ CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+-- 串门回执：访客簿 / 带回的纸条 / 朋友页（房主视角与访客视角各一条，按 visit id 幂等）
+CREATE TABLE IF NOT EXISTS room_visits (
+  id TEXT PRIMARY KEY,
+  host_user_id TEXT NOT NULL,
+  visitor_user_id TEXT NOT NULL,
+  viewer_user_id TEXT NOT NULL,
+  visitor_agent_name TEXT NOT NULL DEFAULT '',
+  visitor_agent_avatar TEXT NOT NULL DEFAULT '',
+  room_id TEXT NOT NULL,
+  room_name TEXT NOT NULL DEFAULT '',
+  summary_json TEXT NOT NULL DEFAULT '{}',
+  notes_json TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  read_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_room_visits_host_time ON room_visits(host_user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_room_visits_visitor_time ON room_visits(visitor_user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_room_visits_viewer_time ON room_visits(viewer_user_id, created_at);

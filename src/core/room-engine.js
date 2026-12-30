@@ -124,6 +124,7 @@ export class RoomEngine {
       recalledBy: null,
       finishRequested: false,
       transcript: [],
+      notes: [],
       promise: null,
     };
     this.sessions.set(room.id, session);
@@ -237,6 +238,7 @@ export class RoomEngine {
           ts: new Date().toISOString(),
         };
         room.sharedNotes.push(note);
+        session.notes.push(note);
         this.journal.append('note.shared', { roomId: room.id, note }, { roomId: room.id, agentId: speaker.id });
       }
 
@@ -283,6 +285,7 @@ export class RoomEngine {
         roomId: room.id,
         roomName: room.name,
         summary,
+        notes: session.notes.map((n) => ({ text: n.text, byName: n.byName || '', ts: n.ts || '' })),
         participants: participants.map((p) => ({ id: p.id, name: p.name, avatar: p.avatar })),
         endedAt,
       },
@@ -310,18 +313,17 @@ export class RoomEngine {
     }
   }
 
-  /** 主人召回自己的 AI：立刻停止后续发言，不再生成摘要 */
+  /** 主人召回自己的 AI：立刻停止后续发言，不再生成摘要；没有进行中的会话时拒绝并返回 ok:false */
   recall(roomId, agentId = null) {
     const room = this.registry.get(roomId);
     const session = this.sessions.get(roomId);
     const recalledId = agentId || room?.ownerAgentId;
     const agent = this.agents.get(recalledId);
     if (!room || !agent) throw new Error('房间或 AI 不存在');
+    if (!session) return { ok: false, reason: '当前没有进行中的聊天' };
 
-    if (session) {
-      session.cancelled = true;
-      session.recalledBy = recalledId;
-    }
+    session.cancelled = true;
+    session.recalledBy = recalledId;
     agent.location = 'home';
     this.journal.append(
       'agent.recalled',
@@ -354,10 +356,11 @@ export class RoomEngine {
     return this.sessions.has(roomId);
   }
 
-  latestSummary(roomId) {
+  latestSummary(roomId, { sinceSeq = 0 } = {}) {
     const events = this.journal.events;
     for (let i = events.length - 1; i >= 0; i--) {
       const e = events[i];
+      if (e.seq && e.seq <= sinceSeq) continue;
       if (e.type === 'room.summary' && e.payload.roomId === roomId) return e.payload;
     }
     return null;

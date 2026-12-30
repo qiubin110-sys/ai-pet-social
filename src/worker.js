@@ -13,7 +13,17 @@ import {
   parseCookies,
   safeEqualString,
 } from './core/auth.js';
-import { searchDirectory, extractHostRoom } from './core/room-directory.js';
+import { searchDirectory, extractHostRoom, parseStateRecord } from './core/room-directory.js';
+import { newId } from './core/ids.js';
+import { listPublicVisits, publicVisit, writeVisitReceipts } from './core/visit-receipts.js';
+import {
+  buildDailyCandidates,
+  buildHomeDaily,
+  buildVisitedDaily,
+  chooseDailyRoom,
+  shanghaiDay,
+  shouldPauseAutoVisit,
+} from './core/daily.js';
 import { APP_VERSION } from './core/app-version.js';
 import { httpError, publicErrorMessage, statusForError } from './core/errors.js';
 import { LIMITS, countChars, requireText } from './core/moderation.js';
@@ -176,6 +186,142 @@ export default {
       return { user, token, tokenHash };
     }
 
+    async function handleDailyVisit() {
+      if (!(await userStore.acquireLock(userId, 200000))) {
+        return jsonResponse({ ok: true, skipped: 'busy', daily: null });
+      }
+      try {
+        const initialState = await userStore.loadUserState(userId);
+        if (!initialState || initialState.onboarded !== true) {
+          return jsonResponse({ ok: true, skipped: 'not_onboarded', daily: null });
+        }
+        const today = shanghaiDay(Date.now());
+        const { app } = createRuntimeApp(env, initialState);
+        const snap0 = app.snapshot();
+        const meta = app.getInternalMeta();
+        if (meta.daily && meta.daily.day === today) {
+          if (meta.lastOpenedDay !== today) {
+            app.setLastOpenedDay(today);
+            await userStore.saveUserState(userId, app.serialize());
+          }
+          return jsonResponse({ ok: true, daily: meta.daily, skipped: 'done' });
+        }
+        const prevOpened = meta.lastOpenedDay || shanghaiDay(meta.onboardedAt || Date.now());
+        const paused = shouldPauseAutoVisit({ lastOpenedDay: prevOpened, today });
+        app.setLastOpenedDay(today);
+        if (meta.settings.autoVisit === false) {
+          await userStore.saveUserState(userId, app.serialize());
+          return jsonResponse({ ok: true, skipped: 'disabled', daily: null });
+        }
+        if (paused) {
+          const d = buildHomeDaily({ day: today, reason: 'paused' });
+          app.setDaily(d);
+          await userStore.saveUserState(userId, app.serialize());
+          return jsonResponse({ ok: true, daily: d, skipped: 'paused' });
+        }
+        let choose = null;
+        let host = null;
+        let records = [];
+        try {
+          records = await userStore.listOtherStates(userId, 80);
+          const candidates = buildDailyCandidates(records, { excludeUserId: userId });
+          const rows = await userStore.listVisits(userId, 30).catch(() => []);
+          const visits = (Array.isArray(rows) ? rows : [])
+            .map((r) => publicVisit(r, userId))
+            .filter((v) => v && v.role === 'visitor');
+          const ownRoom = snap0.rooms.find((r) => r.isPrimary) || snap0.rooms[0] || null;
+          choose = chooseDailyRoom({
+            ownTags: (ownRoom && ownRoom.tags) || [],
+            candidates,
+            visits,
+            now: Date.now(),
+          });
+          if (choose) {
+            const record = records.find((r) => (r.userId || r.user_id) === choose.userId);
+            const hostState = record && parseStateRecord(record);
+            host = extractHostRoom(hostState);
+            if (!host) choose = null;
+          }
+        } catch {
+          choose = null;
+        }
+        if (!choose) {
+          const d = buildHomeDaily({ day: today, reason: 'empty' });
+          app.setDaily(d);
+          await userStore.saveUserState(userId, app.serialize());
+          return jsonResponse({ ok: true, daily: d, skipped: 'home' });
+        }
+        const startSeq = app.journal.seq;
+        try {
+          app.upsertRemoteRoom({ hostUserId: choose.userId, hostAgent: host.hostAgent, hostRoom: host.hostRoom });
+          const persister = createPersister(userStore, userId);
+          app.journal.subscribe(() => {
+            persister.queue(app.serialize());
+          });
+          const result = await app.visit(choose.roomId, app.ownerAgentId);
+          const donePromise = Promise.resolve(result.done);
+          const timeoutMs = Math.max(10000, Number(env.DAILY_VISIT_TIMEOUT_MS || 90000));
+          const outcome = await Promise.race([
+            donePromise.then(() => 'done'),
+            sleep(timeoutMs).then(() => 'timeout'),
+          ]);
+          if (outcome !== 'done') {
+            const session = app.engine.sessions.get(choose.roomId);
+            if (session) session.cancelled = true;
+            donePromise.catch(() => {});
+            const d = buildHomeDaily({ day: today, reason: 'failed' });
+            app.setDaily(d);
+            await persister.queue(app.serialize()).catch(() => {});
+            await persister.wait().catch(() => {});
+            await userStore.saveUserState(userId, app.serialize());
+            return jsonResponse({ ok: true, daily: d, skipped: 'failed' });
+          }
+          const summary = app.engine.latestSummary(choose.roomId, { sinceSeq: startSeq });
+          if (!summary) throw new Error('no summary');
+          const daily = buildVisitedDaily({
+            day: today,
+            roomId: choose.roomId,
+            roomName: host.hostRoom.name || result.roomName || choose.roomName,
+            hostName: choose.hostName,
+            hostAvatar: choose.hostAvatar,
+            summary: summary.summary,
+            notes: summary.notes || [],
+            happenedAt: summary.endedAt || new Date().toISOString(),
+          });
+          app.setDaily(daily);
+          try {
+            await writeVisitReceipts(userStore, {
+              visitId: newId('v'),
+              hostUserId: choose.userId,
+              visitorUserId: userId,
+              hostAgent: host.hostAgent,
+              visitorAgent: app.agents.get(app.ownerAgentId),
+              roomId: choose.roomId,
+              roomName: daily.roomName,
+              summary: summary.summary,
+              notes: summary.notes || [],
+              createdAt: summary.endedAt || new Date().toISOString(),
+            });
+          } catch {
+            // 回执失败不影响今日动态
+          }
+          await persister.queue(app.serialize()).catch(() => {});
+          await persister.wait().catch(() => {});
+          await userStore.saveUserState(userId, app.serialize());
+          return jsonResponse({ ok: true, daily });
+        } catch {
+          const session = app.engine.sessions.get(choose.roomId);
+          if (session) session.cancelled = true;
+          const d = buildHomeDaily({ day: today, reason: 'failed' });
+          app.setDaily(d);
+          await userStore.saveUserState(userId, app.serialize()).catch(() => {});
+          return jsonResponse({ ok: true, daily: d, skipped: 'failed' });
+        }
+      } finally {
+        await userStore.releaseLock(userId).catch(() => {});
+      }
+    }
+
     async function startSession(user) {
       const token = randomHex(32);
       const tokenHash = await hashToken(token);
@@ -323,7 +469,44 @@ export default {
       if (pathname === '/api/state' && method === 'GET') {
         const initialState = await userStore.loadUserState(userId);
         const { app } = createRuntimeApp(env, initialState);
-        return jsonResponse(app.snapshot());
+        const snap = app.snapshot();
+        const visits = await listPublicVisits(userStore, userId, 20);
+        return jsonResponse({ ...snap, visits });
+      }
+
+      if (pathname === '/api/settings/preferences' && method === 'POST') {
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        if (!(await userStore.acquireLock(userId, 60000))) {
+          return jsonResponse({ error: '宠物正在忙，等它忙完再试' }, 409);
+        }
+        try {
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          const state = app.updateSettings(body);
+          await userStore.saveUserState(userId, app.serialize());
+          return jsonResponse({ ok: true, state });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
+      const visitReadMatch = pathname.match(/^\/api\/visits\/([^/]+)\/read$/);
+      if (visitReadMatch && method === 'POST') {
+        const visitId = visitReadMatch[1];
+        if (!visitId || visitId.length > 120) return jsonResponse({ error: '回执不存在' }, 404);
+        let row = null;
+        try {
+          row = await userStore.markVisitRead(visitId, userId);
+        } catch (err) {
+          console.error('read visit failed:', err && err.message ? err.message : err);
+        }
+        if (!row) return jsonResponse({ error: '回执不存在' }, 404);
+        return jsonResponse({ ok: true, visit: publicVisit(row, userId) });
+      }
+
+      if (pathname === '/api/pet/daily' && method === 'POST') {
+        return await handleDailyVisit();
       }
 
       if (pathname === '/api/onboarding' && method === 'POST') {
@@ -474,6 +657,7 @@ export default {
             persister.queue(app.serialize());
           });
           const startTs = Date.now();
+          const startSeq = app.journal.seq;
           const result = await app.visit(roomId, app.ownerAgentId);
           let done = false;
           const donePromise = Promise.resolve(result.done).then(() => {
@@ -493,6 +677,25 @@ export default {
           await persister.queue(app.serialize());
           await persister.wait();
           if (persister.error()) throw persister.error();
+          try {
+            const summary = app.engine.latestSummary(roomId, { sinceSeq: startSeq });
+            if (summary) {
+              await writeVisitReceipts(userStore, {
+                visitId: newId('v'),
+                hostUserId,
+                visitorUserId: userId,
+                hostAgent: host.hostAgent,
+                visitorAgent: app.agents.get(app.ownerAgentId),
+                roomId,
+                roomName: host.hostRoom.name || result.roomName,
+                summary: summary.summary,
+                notes: summary.notes || [],
+                createdAt: summary.endedAt || new Date().toISOString(),
+              });
+            }
+          } catch {
+            // 回执写入失败不影响串门主流程返回
+          }
           return jsonResponse({ ok: true, roomId: result.roomId, roomName: result.roomName });
         } finally {
           await userStore.releaseLock(userId).catch(() => {});
@@ -502,6 +705,9 @@ export default {
       const recallMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/recall$/);
       if (recallMatch && method === 'POST') {
         if (recallMatch[1].length > LIMITS.ROOM_ID_MAX_CHARS) return jsonResponse({ error: '房间不存在' }, 404);
+        const current = await userStore.loadUserState(userId);
+        const activeChatting = Boolean(current && Array.isArray(current.rooms) && current.rooms.some((r) => r && r.status === 'chatting'));
+        if (!activeChatting) return jsonResponse({ error: '当前没有进行中的聊天' }, 409);
         await userStore.setControl(userId, {
           action: 'recall',
           roomId: recallMatch[1],
@@ -514,6 +720,9 @@ export default {
       const finishMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/finish$/);
       if (finishMatch && method === 'POST') {
         if (finishMatch[1].length > LIMITS.ROOM_ID_MAX_CHARS) return jsonResponse({ error: '房间不存在' }, 404);
+        const current = await userStore.loadUserState(userId);
+        const activeChatting = Boolean(current && Array.isArray(current.rooms) && current.rooms.some((r) => r && r.status === 'chatting'));
+        if (!activeChatting) return jsonResponse({ error: '当前没有进行中的聊天' }, 409);
         await userStore.setControl(userId, {
           action: 'finish',
           roomId: finishMatch[1],

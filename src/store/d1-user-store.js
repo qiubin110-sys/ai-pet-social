@@ -204,6 +204,89 @@ export class D1UserStore {
     return true;
   }
 
+  /** 写入一条串门回执（按 id 幂等），并把该用户回执裁剪到最近 30 条 */
+  async insertVisitReceipt(row) {
+    const viewerUserId = row.viewerUserId || row.viewer_user_id;
+    const hostUserId = row.hostUserId || row.host_user_id;
+    const visitorUserId = row.visitorUserId || row.visitor_user_id;
+    const summaryJson = row.summaryJson !== undefined ? row.summaryJson : row.summary_json || '{}';
+    const notesJson = row.notesJson !== undefined ? row.notesJson : row.notes_json || '[]';
+    const createdAt = row.createdAt || row.created_at || new Date().toISOString();
+    await this.db
+      .prepare(
+        'INSERT OR IGNORE INTO room_visits ' +
+          '(id, host_user_id, visitor_user_id, viewer_user_id, visitor_agent_name, visitor_agent_avatar, room_id, room_name, summary_json, notes_json, created_at, read_at) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .bind(
+        row.id,
+        hostUserId,
+        visitorUserId,
+        viewerUserId,
+        row.visitorAgentName || row.visitor_agent_name || '',
+        row.visitorAgentAvatar || row.visitor_agent_avatar || '',
+        row.roomId || row.room_id || '',
+        row.roomName || row.room_name || '',
+        typeof summaryJson === 'string' ? summaryJson : JSON.stringify(summaryJson),
+        typeof notesJson === 'string' ? notesJson : JSON.stringify(notesJson),
+        createdAt,
+        row.readAt || row.read_at || null,
+      )
+      .run();
+    await this.trimVisits(viewerUserId, 30);
+  }
+
+  async trimVisits(viewerUserId, keep = 30) {
+    const res = await this.db
+      .prepare(
+        'SELECT id FROM room_visits WHERE viewer_user_id = ? ORDER BY created_at DESC, id DESC LIMIT 50 OFFSET ?',
+      )
+      .bind(viewerUserId, Math.max(0, keep))
+      .all();
+    const extra = (res && res.results) || [];
+    for (const item of extra) {
+      await this.db.prepare('DELETE FROM room_visits WHERE id = ?').bind(item.id).run();
+    }
+  }
+
+  async listVisits(viewerUserId, limit = 20) {
+    const res = await this.db
+      .prepare(
+        'SELECT id, host_user_id AS hostUserId, visitor_user_id AS visitorUserId, viewer_user_id AS viewerUserId, ' +
+          'visitor_agent_name AS visitorAgentName, visitor_agent_avatar AS visitorAgentAvatar, ' +
+          'room_id AS roomId, room_name AS roomName, summary_json AS summaryJson, notes_json AS notesJson, ' +
+          'created_at AS createdAt, read_at AS readAt ' +
+          'FROM room_visits WHERE viewer_user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?',
+      )
+      .bind(viewerUserId, Math.max(1, Math.min(50, Number(limit) || 20)))
+      .all();
+    return (res && res.results) || [];
+  }
+
+  /** 标记回执已读：只能操作属于自己的回执，不存在或不属于当前用户返回 null */
+  async markVisitRead(id, viewerUserId) {
+    const row = await this.db
+      .prepare(
+        'SELECT id, host_user_id AS hostUserId, visitor_user_id AS visitorUserId, viewer_user_id AS viewerUserId, ' +
+          'visitor_agent_name AS visitorAgentName, visitor_agent_avatar AS visitorAgentAvatar, ' +
+          'room_id AS roomId, room_name AS roomName, summary_json AS summaryJson, notes_json AS notesJson, ' +
+          'created_at AS createdAt, read_at AS readAt ' +
+          'FROM room_visits WHERE id = ?',
+      )
+      .bind(id)
+      .first();
+    if (!row || row.viewerUserId !== viewerUserId) return null;
+    if (!row.readAt) {
+      const now = new Date().toISOString();
+      await this.db
+        .prepare('UPDATE room_visits SET read_at = ? WHERE id = ? AND viewer_user_id = ?')
+        .bind(now, id, viewerUserId)
+        .run();
+      row.readAt = now;
+    }
+    return row;
+  }
+
   /** 短窗口频率限制（D1 rate_limits 表）；与 consumeQuota 的每日额度相互独立、叠加生效。 */
   async consumeRateLimit(key, limit, windowMs) {
     const now = Date.now();

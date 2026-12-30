@@ -13,10 +13,30 @@ export class JsonUserStore {
   constructor({ dataDir }) {
     this.dataDir = dataDir;
     this.authFile = path.join(dataDir, 'auth.json');
+    this.visitsFile = path.join(dataDir, 'visits.json');
     this.usersDir = path.join(dataDir, 'users');
     this.legacyStateFile = path.join(dataDir, 'state.json');
     this.auth = { version: 1, users: [], sessions: [], legacyClaimedBy: null };
+    this.visits = [];
     this.loadAuth();
+    this.loadVisits();
+  }
+
+  loadVisits() {
+    try {
+      if (!fs.existsSync(this.visitsFile)) return;
+      const parsed = JSON.parse(fs.readFileSync(this.visitsFile, 'utf8'));
+      this.visits = Array.isArray(parsed) ? parsed : Array.isArray(parsed && parsed.visits) ? parsed.visits : [];
+    } catch {
+      this.visits = [];
+    }
+  }
+
+  saveVisits() {
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    const tmp = `${this.visitsFile}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, visits: this.visits }), 'utf8');
+    fs.renameSync(tmp, this.visitsFile);
   }
 
   loadAuth() {
@@ -112,6 +132,60 @@ export class JsonUserStore {
 
   loadUserState(userId) {
     return new JsonStore(this.stateFileFor(userId)).load();
+  }
+
+  /** 写入串门回执（按 id 幂等），并把该用户回执裁剪到最近 30 条（与 D1 适配层语义一致） */
+  async insertVisitReceipt(row) {
+    const viewerUserId = row.viewerUserId || row.viewer_user_id;
+    if (!row || !row.id || !viewerUserId) return;
+    if (this.visits.some((v) => v.id === row.id)) return;
+    const record = {
+      id: row.id,
+      hostUserId: row.hostUserId || row.host_user_id,
+      visitorUserId: row.visitorUserId || row.visitor_user_id,
+      viewerUserId,
+      visitorAgentName: row.visitorAgentName || row.visitor_agent_name || '',
+      visitorAgentAvatar: row.visitorAgentAvatar || row.visitor_agent_avatar || '',
+      roomId: row.roomId || row.room_id || '',
+      roomName: row.roomName || row.room_name || '',
+      summaryJson: typeof (row.summaryJson ?? row.summary_json) === 'string'
+        ? row.summaryJson ?? row.summary_json
+        : JSON.stringify(row.summaryJson ?? row.summary_json ?? {}),
+      notesJson: typeof (row.notesJson ?? row.notes_json) === 'string'
+        ? row.notesJson ?? row.notes_json
+        : JSON.stringify(row.notesJson ?? row.notes_json ?? []),
+      createdAt: row.createdAt || row.created_at || new Date().toISOString(),
+      readAt: row.readAt || row.read_at || null,
+    };
+    this.visits.push(record);
+    this.trimVisits(viewerUserId, 30);
+    this.saveVisits();
+  }
+
+  trimVisits(viewerUserId, keep = 30) {
+    const mine = this.visits
+      .filter((v) => v.viewerUserId === viewerUserId)
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || String(b.id).localeCompare(String(a.id)));
+    const drop = new Set(mine.slice(keep).map((v) => v.id));
+    if (!drop.size) return;
+    this.visits = this.visits.filter((v) => !drop.has(v.id));
+  }
+
+  async listVisits(viewerUserId, limit = 20) {
+    const mine = this.visits
+      .filter((v) => v.viewerUserId === viewerUserId)
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || String(b.id).localeCompare(String(a.id)));
+    return mine.slice(0, Math.max(1, Math.min(50, Number(limit) || 20))).map((v) => ({ ...v }));
+  }
+
+  async markVisitRead(id, viewerUserId) {
+    const row = this.visits.find((v) => v.id === id);
+    if (!row || row.viewerUserId !== viewerUserId) return null;
+    if (!row.readAt) {
+      row.readAt = new Date().toISOString();
+      this.saveVisits();
+    }
+    return { ...row };
   }
 
   /** 跨用户房间目录：读取除当前用户以外其他用户的已保存状态 */
