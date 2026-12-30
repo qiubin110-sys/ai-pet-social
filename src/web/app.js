@@ -180,7 +180,12 @@
   function showAuth(mode) {
     var screen = $('#authScreen');
     var phone = $('#phone');
-    if (phone) phone.classList.add('auth-locked');
+    if (phone) {
+      // 先撤掉启动层并保持 auth-locked，再显示登录页，避免主界面占位内容露出一帧
+      phone.classList.remove('booting');
+      phone.classList.remove('onboarding-locked');
+      phone.classList.add('auth-locked');
+    }
     if (screen) screen.hidden = false;
     if (eventSource) {
       eventSource.close();
@@ -209,14 +214,50 @@
 
   function hideAuth() {
     var screen = $('#authScreen');
-    var phone = $('#phone');
     if (screen) screen.hidden = true;
-    if (phone) phone.classList.remove('auth-locked');
+  }
+
+  // 真实数据已经 applySnapshot/renderAll 完成后，再在同一同步流程里揭开对应界面
+  function revealMainAfterRender() {
+    hideAuth();
+    var phone = $('#phone');
+    if (phone) {
+      phone.classList.remove('booting');
+      phone.classList.remove('auth-locked');
+      phone.classList.remove('onboarding-locked');
+    }
+  }
+
+  function revealOnboardingAfterRender() {
+    hideAuth();
+    var phone = $('#phone');
+    if (phone) {
+      phone.classList.remove('booting');
+      phone.classList.remove('auth-locked');
+      phone.classList.add('onboarding-locked');
+    }
+    var el = $('#onboarding');
+    if (el) el.hidden = false;
+  }
+
+  function showSessionAfterRender() {
+    if (!state) {
+      showAuth('login');
+      return;
+    }
+    if (state.onboarded) {
+      setView('home');
+      revealMainAfterRender();
+      connectSSE();
+      maybeTriggerDaily();
+    } else {
+      revealOnboardingAfterRender();
+    }
   }
 
   function enterSession(user, initialState) {
     currentUser = user || null;
-    hideAuth();
+    // 这里不再提前 hideAuth：没有 state 时页面保持 booting，直到 /api/state 渲染完成
     autoUpdateChecked = false;
     dailyTriggered = false;
     dailyBusy = false;
@@ -226,16 +267,20 @@
     detectAppInfo();
     if (initialState) {
       applySnapshot(initialState);
-      setView('home');
-      maybeTriggerDaily();
+      showSessionAfterRender();
+      return;
     }
-    connectSSE();
-    if (!initialState) {
-      refreshState().then(function () { setView('home'); maybeTriggerDaily(); }).catch(function (err) {
-        if (err && err.status === 401) showAuth('login');
-        else showToast('加载失败：' + err.message);
-      });
-    }
+    refreshState().then(function () {
+      showSessionAfterRender();
+    }).catch(function (err) {
+      if (err && err.status === 401) {
+        showAuth('login');
+      } else {
+        showAuth('login');
+        var errorEl = $('#authError');
+        if (errorEl) errorEl.textContent = '加载失败：' + (err && err.message ? err.message : '请稍后再试');
+      }
+    });
   }
 
   /** 打开 App 后异步触发每日动态检查：不阻塞首屏，同一天重复打开由服务端幂等 */
@@ -321,13 +366,16 @@
     var maxSeq = 0;
     (state.events || []).forEach(function (e) { if (e.seq > maxSeq) maxSeq = e.seq; });
     lastEventSeq = maxSeq;
+    var phone = $('#phone');
     if (!state.onboarded) {
       showOnboarding();
+      if (phone) phone.classList.add('onboarding-locked');
       return;
     }
     hideOnboarding();
     if (!settingsAvatar) settingsAvatar = state.owner ? state.owner.avatar : null;
     renderAll();
+    if (phone) phone.classList.remove('onboarding-locked');
     if (currentView === 'watch') scrollFeedToBottom();
     maybeAutoCheckUpdate();
   }
@@ -466,11 +514,12 @@
       if (btn) btn.textContent = '开始养它';
       if (res && res.state) {
         applySnapshot(res.state);
-        setView('home');
-        maybeTriggerDaily();
-        showToast('欢迎，' + res.state.owner.name + ' 已经住进来啦');
+        showSessionAfterRender();
+        if (state && state.onboarded && state.owner) {
+          showToast('欢迎，' + state.owner.name + ' 已经住进来啦');
+        }
       } else {
-        return refreshState();
+        return refreshState().then(function () { showSessionAfterRender(); });
       }
     }).catch(function (err) {
       showToast('创建失败：' + err.message);

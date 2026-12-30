@@ -100,6 +100,46 @@ html.native-app .web-download-entry { display: none !important; }
 .connbar.ok .conn-dot { background: #6ec9a2; }
 .connbar.bad .conn-dot { background: #ef7c7c; }
 
+/* 启动首屏：在真实状态渲染完成前只显示启动层，绝不露出默认占位主界面 */
+.boot-layer {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 120;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 12px;
+  background:
+    radial-gradient(420px 360px at 20% 8%, rgba(255, 224, 212, 0.95), transparent 65%),
+    radial-gradient(460px 420px at 88% 28%, rgba(230, 217, 255, 0.9), transparent 66%),
+    linear-gradient(170deg, #fff9f4 0%, #f7f1ff 52%, #fdf4ee 100%);
+}
+.phone.booting .boot-layer { display: flex; }
+.phone.booting .screen,
+.phone.booting .tabbar,
+.phone.booting .auth-screen,
+.phone.booting .onboarding { display: none !important; }
+.boot-cloud {
+  width: 86px;
+  height: 86px;
+  border-radius: 30px;
+  display: grid;
+  place-items: center;
+  font-size: 46px;
+  background: linear-gradient(135deg, #ffe8de, #e8ddff);
+  box-shadow: 0 14px 30px rgba(160, 130, 200, 0.2), 0 0 0 4px rgba(255, 255, 255, 0.72);
+  animation: boot-float 2.2s ease-in-out infinite;
+}
+.boot-text { font-size: 13px; font-weight: 650; letter-spacing: 0.04em; color: #8d819c; }
+@keyframes boot-float {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-5px) scale(1.03); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .boot-cloud { animation: none; }
+}
+
 .screen { position: relative; flex: 1; min-height: 0; }
 
 .view {
@@ -890,6 +930,8 @@ html.native-app .web-download-entry { display: none !important; }
 .phone.auth-locked .screen,
 .phone.auth-locked .onboarding,
 .phone.auth-locked .tabbar { display: none !important; }
+.phone.onboarding-locked .screen,
+.phone.onboarding-locked .tabbar { display: none !important; }
 .auth-screen[hidden] { display: none; }
 .auth-screen {
   position: absolute;

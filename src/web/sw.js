@@ -1,5 +1,5 @@
 /* AI 宠物社交 PWA Service Worker：网络优先，离线回落静态壳 */
-const CACHE_NAME = 'ai-pet-social-v3';
+const CACHE_NAME = 'ai-pet-social-v4';
 const SHELL = [
   './',
   './index.html',
