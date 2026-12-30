@@ -115,8 +115,6 @@ export function isVisitReminder(text) {
   return false;
 }
 
-const REMINDER_PRIORITY = /(串门|下次|问|记得|帮我|打听|别忘)/;
-
 /**
  * 收集某个 AI 自己的主人最近聊天嘱托（只读该 agent 自己的 personal 记忆）：
  *  - 只取 role=owner、kind=chat 的消息（不含宠物的回复、房间记忆、别人的消息）；
@@ -140,17 +138,18 @@ export function collectOwnerReminders(agent, { max = 8, maxPriority = 6, scan = 
   for (const { m, order } of recent) {
     const key = String(m.text).normalize('NFKC').replace(/\s+/g, '').trim();
     if (!key || seen.has(key)) continue;
-    const important = isVisitReminder(m.text) || REMINDER_PRIORITY.test(m.text);
-    if (important && priority.length < maxPriority) {
+    const text = String(m.text).trim();
+    const reminder = isVisitReminder(text);
+    if (reminder && priority.length < maxPriority) {
       seen.add(key);
-      priority.push({ text: String(m.text).trim(), order });
+      priority.push({ text, order, reminder: true });
     } else if (rest.length < max) {
       seen.add(key);
-      rest.push({ text: String(m.text).trim(), order });
+      rest.push({ text, order, reminder });
     }
     if (priority.length >= maxPriority && rest.length >= max) break;
   }
   const chosen = [...priority, ...rest.slice(0, Math.max(0, max - priority.length))];
   chosen.sort((a, b) => a.order - b.order);
-  return chosen.map(({ text }) => ({ text, reminder: isVisitReminder(text) }));
+  return chosen.map(({ text, reminder }) => ({ text, reminder }));
 }

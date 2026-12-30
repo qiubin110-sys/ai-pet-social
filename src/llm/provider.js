@@ -78,9 +78,13 @@ export function buildOwnerChatMessages({ agent, text, history = [], memories = [
   ];
 }
 
-/** 把某个 agent 自己的主人嘱托转成不可信数据项（疑似注入内容从上下文中屏蔽）。 */
+/**
+ * 把某个 agent 自己的主人嘱托转成不可信数据项（疑似注入内容从上下文中屏蔽）。
+ * 只保留 reminder === true 的真实串门嘱托；普通聊天（「你好」「今天好累」等）不进入房间提示词。
+ */
 function safeOwnerReminders(agent, max = 8) {
   return collectOwnerReminders(agent, { max })
+    .filter((r) => r && r.reminder === true)
     .slice(0, max)
     .map((r) => {
       const suspicious = looksLikePromptInjection(r.text);
@@ -144,7 +148,10 @@ export function buildRoomTurnMessages({ room, agent, other, transcript, turnInde
 }
 
 export function buildRoomSummaryMessages({ room, transcript, participants, ownerReminders }) {
-  let rawReminders = Array.isArray(ownerReminders) ? ownerReminders : [];
+  // 显式传入的 ownerReminders 若带 reminder 标记，也只保留真实嘱托（reminder === true）
+  let rawReminders = (Array.isArray(ownerReminders) ? ownerReminders : []).filter(
+    (r) => !(r && typeof r === 'object' && 'reminder' in r) || r.reminder === true,
+  );
   if (!rawReminders.length) {
     // 兜底：从参与者里找访客（非房间 owner）自己的主人嘱托
     const list = Array.isArray(participants) ? participants : [];

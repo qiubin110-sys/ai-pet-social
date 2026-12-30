@@ -265,6 +265,7 @@ export class RoomEngine {
     for (const p of participants) {
       if (!p || p.id === room.ownerAgentId) continue;
       for (const r of collectOwnerReminders(p, { max: 6 })) {
+        if (r.reminder !== true) continue; // 只带真实的串门嘱托，普通聊天不进摘要核对
         ownerReminders.push({ from: p.name || '访客', text: r.text });
       }
     }

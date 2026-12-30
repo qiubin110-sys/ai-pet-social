@@ -347,3 +347,105 @@ test('串门失败请求不消耗限流次数：404、房间不存在、聊天�
     await srv.close();
   }
 });
+
+test('只有真实串门嘱托才进房间提示词与摘要：普通聊天（你好/今天好累）不会进 owner_reminders', async () => {
+  const room = { id: 'ext:usr_1:room_1', ownerAgentId: 'agent_host', name: '测试豆的云朵客厅', topic: '茶', rules: [] };
+  const visitor = {
+    id: 'agent_visitor',
+    name: '汤圆',
+    persona: { tagline: '小云朵', traits: ['好奇'], interests: ['茶'], style: '软软的' },
+    memory: {
+      personal: [
+        { role: 'owner', kind: 'chat', text: '你好' },
+        { role: 'owner', kind: 'chat', text: '今天好累' },
+        { role: 'owner', kind: 'chat', text: '晚饭吃了吗' },
+        { role: 'pet', kind: 'chat', text: '好呀' },
+      ],
+    },
+  };
+  const host = { id: 'agent_host', name: '测试豆', persona: {}, memory: { personal: [{ role: 'owner', kind: 'chat', text: '你好' }] } };
+
+  // collectOwnerReminders 仍可返回普通聊天，但标记 reminder=false
+  const collected = collectOwnerReminders(visitor);
+  assert.ok(collected.length > 0);
+  assert.ok(collected.every((r) => r.reminder === false));
+
+  // 访客与房主的房间提示词都不含 owner_reminders，也没有嘱托/6轮引导
+  for (const [agent, other] of [[visitor, { name: '测试豆' }], [host, { name: '汤圆' }]]) {
+    const msgs = buildRoomTurnMessages({ room, agent, other, transcript: [], turnIndex: 1 });
+    const system = msgs[0].content;
+    const user = msgs[1].content;
+    assert.ok(!user.includes('owner_reminders'), `${agent.name} user prompt leaked owner_reminders`);
+    assert.ok(!user.includes('今天好累'));
+    assert.ok(!user.includes('晚饭吃了吗'));
+    assert.doesNotMatch(system, /主人最近可能交代/);
+    assert.doesNotMatch(system, /6 句/);
+    assert.ok(!system.includes('owner_reminders'));
+  }
+
+  // 摘要兜底收集：普通聊天不出现 owner_reminders，也不要求逐条核对
+  const summaryMsgs = buildRoomSummaryMessages({
+    room,
+    transcript: [],
+    participants: [host, visitor],
+  });
+  assert.ok(!summaryMsgs[1].content.includes('owner_reminders'));
+  assert.ok(!summaryMsgs[1].content.includes('今天好累'));
+  assert.doesNotMatch(summaryMsgs[0].content, /逐条检查/);
+  assert.doesNotMatch(summaryMsgs[0].content, /没问到/);
+  // 显式传入带 reminder:false 的项也会被过滤
+  const filteredMsgs = buildRoomSummaryMessages({
+    room,
+    transcript: [],
+    participants: [host],
+    ownerReminders: [{ from: '汤圆', text: '你好', reminder: false }],
+  });
+  assert.ok(!filteredMsgs[1].content.includes('owner_reminders'));
+});
+
+test('串门整场仅有普通聊天时：访客/房主提示词都无 owner_reminders，摘要不带 ownerReminders', async () => {
+  const builds = [];
+  const summarizeArgs = [];
+  const provider = {
+    name: 'spy',
+    label: '测试模型',
+    async chatOwner() { return '好的呀'; },
+    async roomTurn(args) {
+      builds.push({ speakerId: args.agent.id, msgs: buildRoomTurnMessages(args) });
+      return `${args.agent.name}：你好呀`;
+    },
+    async summarizeRoom(args) {
+      summarizeArgs.push(args);
+      return { headline: '随便聊了聊', points: ['互相打了招呼'], shared: [], memory: '和测试豆打了招呼' };
+    },
+  };
+  const host = createApp({ persist: false, turnDelayMs: 0 });
+  host.completeOnboarding({ petName: '测试豆', avatar: '🐱', personality: 'chill', theme: 'cloud' });
+
+  const visitor = createApp({ persist: false, turnDelayMs: 0, provider });
+  visitor.completeOnboarding({ petName: '汤圆', avatar: '🐰', personality: 'curious', theme: 'study' });
+  await visitor.chat('你好');
+  await visitor.chat('今天好累');
+
+  const hostSnap = host.snapshot();
+  const ids = visitor.upsertRemoteRoom({
+    hostUserId: 'usr_host10',
+    hostAgent: { ...hostSnap.owner, id: hostSnap.ownerAgentId },
+    hostRoom: hostSnap.rooms.find((r) => r.id === hostSnap.primaryRoomId),
+  });
+  const r = await visitor.visit(ids.remoteRoomId, visitor.ownerAgentId);
+  await r.done;
+
+  const visitorTurns = builds.filter((b) => b.speakerId === visitor.ownerAgentId);
+  const hostTurns = builds.filter((b) => b.speakerId === ids.remoteAgentId);
+  assert.ok(visitorTurns.length > 0 && hostTurns.length > 0);
+  for (const t of [...visitorTurns, ...hostTurns]) {
+    assert.ok(!t.msgs[1].content.includes('owner_reminders'));
+    assert.ok(!t.msgs[0].content.includes('owner_reminders'));
+  }
+  assert.equal(summarizeArgs.length, 1);
+  assert.equal(Object.prototype.hasOwnProperty.call(summarizeArgs[0], 'ownerReminders'), false);
+  const summaryMsgs = buildRoomSummaryMessages(summarizeArgs[0]);
+  assert.ok(!summaryMsgs[1].content.includes('owner_reminders'));
+  assert.doesNotMatch(summaryMsgs[0].content, /逐条检查/);
+});
