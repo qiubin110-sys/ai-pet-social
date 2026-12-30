@@ -16,6 +16,7 @@
   var pendingQueue = [];
   var typingAgent = null;
   var sending = false;
+  var visiting = false;
   var lastToast = { msg: '', at: 0 };
   var toastTimer = null;
   var chatScrollTimer = null;
@@ -850,7 +851,9 @@
         return;
       }
       resultsEl.innerHTML = results.map(function (r) {
-        var busy = r.status === 'chatting';
+        var inFlight = (visiting && String(r.id) === String(activeRoomId)) ||
+          (state && state.activeChatting && String(r.id) === String(activeRoomId));
+        var busy = r.status === 'chatting' || inFlight;
         var hint = r.hint || '';
         if (r.score > 0) hint += ' · 匹配度 ' + Math.round(r.score * 10) / 10;
         return '<div class="room-result">' +
@@ -1091,6 +1094,9 @@
   }
 
   function visitRoom(roomId) {
+    // 串门请求要等整场对话结束才返回：请求未结束前忽略再次点击，避免重复提交/重复扣次数
+    if (visiting) return;
+    visiting = true;
     activeRoomId = roomId;
     closeSheet();
     setView('watch');
@@ -1104,6 +1110,8 @@
     }).catch(function (err) {
       showToast(err.message);
       refreshState().catch(function () {});
+    }).then(function () {
+      visiting = false;
     });
   }
 

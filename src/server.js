@@ -399,13 +399,21 @@ export function createServer({
           if (!parsed || parsed[1] === auth.user.id) {
             return json(res, 404, { error: '房间不存在' });
           }
-          await limit(req, [['visitUser', auth.user.id], ['visitIp', 'ip']]);
+          // 前置校验（已配置、房主存在、房间可访问、房间不在聊天中）都通过后才扣限流次数，
+          // 404/409/400 等失败请求不消耗串门次数
           if (!app.snapshot().onboarded) return json(res, 400, { error: '请先完成宠物配置' });
           const hostUser = await userStore.findUserById(parsed[1]);
           if (!hostUser) return json(res, 404, { error: '房间不存在' });
           const hostApp = await getUserApp(parsed[1]);
           const host = extractHostRoom(hostApp.serialize());
           if (!host) return json(res, 404, { error: '对方的房间暂时不接待访客' });
+          if (roomId !== `ext:${parsed[1]}:${host.hostRoom.id}`) {
+            return json(res, 404, { error: '房间不存在' });
+          }
+          if (app.engine.isChatting(roomId)) {
+            return json(res, 409, { error: '房间正在聊天中，等它们聊完再来吧' });
+          }
+          await limit(req, [['visitUser', auth.user.id], ['visitIp', 'ip']]);
           app.upsertRemoteRoom({ hostUserId: parsed[1], hostAgent: host.hostAgent, hostRoom: host.hostRoom });
           const result = await app.visit(roomId, app.ownerAgentId);
           return json(res, 200, { ok: true, roomId: result.roomId, roomName: result.roomName });

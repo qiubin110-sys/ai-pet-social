@@ -1,5 +1,5 @@
 import { newId } from './ids.js';
-import { addPersonalMemory, relevantMemories } from './memory.js';
+import { addPersonalMemory, relevantMemories, isVisitReminder } from './memory.js';
 import {
   LIMITS,
   moderationCategory,
@@ -37,8 +37,12 @@ export class PetService {
     this._push(agent, 'owner', clean);
     this.journal.append('chat.owner', { agentId, text: clean }, { agentId, scope: 'home' });
 
+    // 主人交代「下次串门帮我问……」属于要带到串门的嘱托，不是查天气/搜索等技能请求：
+    // 原话已经写进 personal 记忆（role=owner, kind=chat），这里不拦截，正常交给主人对话模型回应。
+    const visitReminder = isVisitReminder(clean);
+
     // 1. 能力缺口：还不会的事，先向技能商店找办法
-    const gap = this.skills.findGap(agent, clean);
+    const gap = visitReminder ? null : this.skills.findGap(agent, clean);
     if (gap) {
       const reason = `主人提到「${gap.matchedText || gap.skill.name}」，我还不会。`;
       const proposal = this.skills.requestSkill(agent, gap.skill.id, reason);
@@ -53,7 +57,7 @@ export class PetService {
     }
 
     // 2. 已经学会的技能：直接使用
-    const installed = this.skills.matchInstalled(agent, clean);
+    const installed = visitReminder ? null : this.skills.matchInstalled(agent, clean);
     if (installed) {
       const result = this.skills.execute(agent, installed.id, clean);
       const reply = `我学会了「${installed.name}」，刚帮你试了一下：${result.text}`;

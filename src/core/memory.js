@@ -97,3 +97,60 @@ export function relevantMemories(agent, query, limit = 3) {
 export function getRelationshipMemories(agent, otherId) {
   return ensureMemory(agent).relationships[otherId] || [];
 }
+
+/**
+ * 判断一句话是不是主人在交代「下次串门时帮忙问/记得做」的嘱托。
+ * 这类话要留给串门时带上，不能被「查天气」之类的技能分支提前截胡；
+ * 单纯的「帮我查天气」不算嘱托，仍走原来的技能逻辑。
+ */
+export function isVisitReminder(text) {
+  const t = String(text || '').normalize('NFKC').trim();
+  if (!t) return false;
+  const hasVisit = /(串门|去.{0,6}(房间|做客|别人家)|到.{0,6}(房间|别人家))/.test(t);
+  const hasFuture = /(下次|下回|改天|回头|待会儿?|一会儿|之后|以后|再去|明天|过几天|哪天)/.test(t);
+  const hasFollowUp = /(记得|帮我|别忘|一定要|顺便|想着)/.test(t);
+  const asks = /问|打听/.test(t);
+  if (hasVisit && (hasFuture || asks || hasFollowUp)) return true;
+  if (hasFuture && hasFollowUp && asks) return true;
+  return false;
+}
+
+const REMINDER_PRIORITY = /(串门|下次|问|记得|帮我|打听|别忘)/;
+
+/**
+ * 收集某个 AI 自己的主人最近聊天嘱托（只读该 agent 自己的 personal 记忆）：
+ *  - 只取 role=owner、kind=chat 的消息（不含宠物的回复、房间记忆、别人的消息）；
+ *  - 最近若干条里优先保留含「串门/下次/问/记得/帮我」等字样的嘱托，去重；
+ *  - 返回按时间从旧到新排序，最多 max 条（默认 8）。
+ */
+export function collectOwnerReminders(agent, { max = 8, maxPriority = 6, scan = 40 } = {}) {
+  const personal = Array.isArray(agent?.memory?.personal) ? agent.memory.personal : [];
+  const ownerChats = personal.filter(
+    (m) => m && m.role === 'owner' && (m.kind === 'chat' || !m.kind) && typeof m.text === 'string' && m.text.trim(),
+  );
+  const startIdx = Math.max(0, ownerChats.length - scan);
+  const recent = ownerChats
+    .slice(startIdx)
+    .map((m, i) => ({ m, order: startIdx + i }))
+    .reverse(); // 从新到旧
+
+  const seen = new Set();
+  const priority = [];
+  const rest = [];
+  for (const { m, order } of recent) {
+    const key = String(m.text).normalize('NFKC').replace(/\s+/g, '').trim();
+    if (!key || seen.has(key)) continue;
+    const important = isVisitReminder(m.text) || REMINDER_PRIORITY.test(m.text);
+    if (important && priority.length < maxPriority) {
+      seen.add(key);
+      priority.push({ text: String(m.text).trim(), order });
+    } else if (rest.length < max) {
+      seen.add(key);
+      rest.push({ text: String(m.text).trim(), order });
+    }
+    if (priority.length >= maxPriority && rest.length >= max) break;
+  }
+  const chosen = [...priority, ...rest.slice(0, Math.max(0, max - priority.length))];
+  chosen.sort((a, b) => a.order - b.order);
+  return chosen.map(({ text }) => ({ text, reminder: isVisitReminder(text) }));
+}

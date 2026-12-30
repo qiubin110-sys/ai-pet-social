@@ -436,8 +436,8 @@ export default {
         if (!parsed || parsed.hostUserId === userId) {
           return jsonResponse({ error: '房间不存在' }, 404);
         }
-        await limit([['visitUser', userId], ['visitIp', await getIpHash()]]);
         const hostUserId = parsed.hostUserId;
+        // 先把锁拿到手：聊天中重复点、锁冲突都直接 409，不消耗串门频率次数
         if (!(await userStore.acquireLock(userId, 180000))) {
           return jsonResponse({ error: '房间正在聊天中，等它们聊完再来吧' }, 409);
         }
@@ -451,10 +451,16 @@ export default {
           }
           const host = extractHostRoom(hostState);
           if (!host) return jsonResponse({ error: '对方的房间暂时不接待访客' }, 404);
+          // 只允许访问房主当前真正公开的主房间（防止拿不存在的房间 id 刷接口/白扣次数）
+          if (roomId !== `ext:${hostUserId}:${host.hostRoom.id}`) {
+            return jsonResponse({ error: '房间不存在' }, 404);
+          }
           const room = (initialState?.rooms || []).find((r) => r.id === roomId);
           if (room && room.status === 'chatting') {
             return jsonResponse({ error: '房间正在聊天中，等它们聊完再来吧' }, 409);
           }
+          // 前置校验都通过之后才扣限流次数：404/409/400 等失败请求不消耗串门次数
+          await limit([['visitUser', userId], ['visitIp', await getIpHash()]]);
           const roomLimit = Number(env.ROOM_DAILY_LIMIT || 12);
           if (!(await userStore.consumeQuota(userId, 'roomTurns', roomLimit))) {
             return jsonResponse({ error: '今天的串门额度用完了，明天再来吧' }, 429);

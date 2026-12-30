@@ -3,6 +3,7 @@ import {
   addPersonalMemory,
   addRelationshipMemory,
   addRoomMemory,
+  collectOwnerReminders,
 } from './memory.js';
 import { createRoomCardForDisplay } from './room-registry.js';
 import {
@@ -259,10 +260,19 @@ export class RoomEngine {
   }
 
   async _finishWithSummary(room, session, participants) {
+    // 访客（非房主）自己的主人嘱托：交给摘要，要求把问到的答案写进 points/memory，没问到如实说明
+    const ownerReminders = [];
+    for (const p of participants) {
+      if (!p || p.id === room.ownerAgentId) continue;
+      for (const r of collectOwnerReminders(p, { max: 6 })) {
+        ownerReminders.push({ from: p.name || '访客', text: r.text });
+      }
+    }
     const rawSummary = await this.provider.summarizeRoom({
       room,
       transcript: session.transcript,
       participants,
+      ...(ownerReminders.length ? { ownerReminders } : {}),
     });
     const summary = sanitizeSummary(rawSummary, { fallbackHeadline: `${room.name || '房间'} 串门摘要` });
     const endedAt = new Date().toISOString();
