@@ -435,8 +435,9 @@ test('聊天反馈语义兜底：规则未命中也自动记录；分类失败�
     history: [],
     memories: [],
   });
-  assert.match(ownerMsgs[0].content, /不要编造/);
+  assert.match(ownerMsgs[0].content, /不要自己说/);
   assert.match(ownerMsgs[0].content, /开发者/);
+  assert.match(ownerMsgs[0].content, /不要向主人解释你不能提交/);
   const clsMsgs = buildFeedbackClassifierMessages('AI宠物的本事不能学习，也不能取消。');
   assert.match(clsMsgs[0].content, /反馈分类器/);
   assert.match(clsMsgs[1].content, /<user_message>/);
