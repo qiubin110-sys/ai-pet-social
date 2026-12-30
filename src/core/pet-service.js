@@ -9,8 +9,10 @@ import {
 } from './moderation.js';
 import {
   detectFeedbackIntent,
+  FEEDBACK_ALREADY_SAVED_REPLY,
   FEEDBACK_ASK_DETAIL_REPLY,
   FEEDBACK_SAVED_TAIL,
+  isFeedbackSubmitFollowUp,
 } from './feedback.js';
 
 /**
@@ -39,6 +41,9 @@ export class PetService {
     // 先取「发送前」的历史与相关记忆：当前这句还没入日志，避免同一条消息在模型上下文里出现两次
     const history = this.chatLog.slice(-12);
     const memories = relevantMemories(agent, clean, 3);
+    const recentFeedbackSaved = history
+      .slice(-8)
+      .some((m) => m && m.role === 'pet' && String(m.text || '').includes(FEEDBACK_SAVED_TAIL));
 
     this._push(agent, 'owner', clean);
     this.journal.append('chat.owner', { agentId, text: clean }, { agentId, scope: 'home' });
@@ -52,6 +57,9 @@ export class PetService {
 
     if (feedbackIntent && feedbackIntent.kind === 'ask_detail') {
       return this._reply(agent, FEEDBACK_ASK_DETAIL_REPLY);
+    }
+    if (!feedbackIntent && isFeedbackSubmitFollowUp(clean)) {
+      return this._reply(agent, recentFeedbackSaved ? FEEDBACK_ALREADY_SAVED_REPLY : FEEDBACK_ASK_DETAIL_REPLY);
     }
 
     let feedbackSaved = false;
@@ -83,15 +91,38 @@ export class PetService {
     }
 
     // 3. 普通聊天：交给模型（MVP 默认是离线演示引擎）
-    try {
-      const reply = await this.provider.chatOwner({ agent, text: clean, history, memories });
-      return this._reply(agent, this._withFeedbackNotice(reply, feedbackSaved));
-    } catch (err) {
-      // 上游错误细节只进服务端日志，不返回给客户端
-      console.error('chatOwner failed:', err && err.message ? err.message : err);
-      const reply = '我刚刚有点走神，等会儿再陪你聊好不好？';
-      return this._reply(agent, this._withFeedbackNotice(reply, feedbackSaved), { error: true });
+    // 本地规则没命中时，并行做一次语义分类兜底；不额外增加普通聊天的等待时间。
+    const chatPromise = Promise.resolve()
+      .then(() => this.provider.chatOwner({ agent, text: clean, history, memories }))
+      .then(
+        (value) => ({ ok: true, value }),
+        (err) => ({ ok: false, err }),
+      );
+    const classifyPromise = !feedbackIntent && !visitReminder && typeof this.provider.classifyFeedback === 'function'
+      ? Promise.resolve()
+          .then(() => this.provider.classifyFeedback({ text: clean }))
+          .catch((err) => {
+            console.warn('feedback classifier failed:', err && err.message ? err.message : err);
+            return null;
+          })
+      : Promise.resolve(null);
+    const [chatOutcome, modelIntent] = await Promise.all([chatPromise, classifyPromise]);
+
+    if (modelIntent && modelIntent.kind === 'ask_detail') {
+      return this._reply(agent, FEEDBACK_ASK_DETAIL_REPLY);
     }
+    if (modelIntent && modelIntent.kind === 'feedback') {
+      feedbackSaved = await this._saveFeedback(modelIntent, options);
+    }
+    if (chatOutcome.ok) {
+      return this._reply(agent, this._withFeedbackNotice(chatOutcome.value, feedbackSaved));
+    }
+
+    // 上游错误细节只进服务端日志，不返回给客户端
+    const err = chatOutcome.err;
+    console.error('chatOwner failed:', err && err.message ? err.message : err);
+    const reply = '我刚刚有点走神，等会儿再陪你聊好不好？';
+    return this._reply(agent, this._withFeedbackNotice(reply, feedbackSaved), { error: true });
   }
 
   async _saveFeedback(intent, options = {}) {

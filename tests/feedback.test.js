@@ -7,14 +7,21 @@ import { createServer } from '../src/server.js';
 import { createApp } from '../src/app.js';
 import { JsonUserStore } from '../src/store/user-store.js';
 import {
+  FEEDBACK_ALREADY_SAVED_REPLY,
   FEEDBACK_ASK_DETAIL_REPLY,
   FEEDBACK_DAILY_LIMIT,
   FEEDBACK_SAVED_TAIL,
   buildFeedbackRecord,
   detectFeedbackIntent,
+  feedbackIntentFromClassifier,
+  isFeedbackSubmitFollowUp,
   publicFeedback,
   validateFeedbackContent,
 } from '../src/core/feedback.js';
+import {
+  buildFeedbackClassifierMessages,
+  buildOwnerChatMessages,
+} from '../src/llm/provider.js';
 
 function cookieFrom(res) {
   const raw = res.headers.getSetCookie ? res.headers.getSetCookie() : [res.headers.get('set-cookie') || ''];
@@ -119,6 +126,10 @@ test('聊天反馈意图：明确说 App 问题/建议才触发，普通生活�
     ['希望增加深色模式', 'suggestion'],
     ['我发现一个bug，设置页按钮点不了', 'bug'],
     ['我要报一个bug，它闪退了', 'bug'],
+    ['AI智能体的技能学会了之后，无法取消。', 'bug'],
+    ['AI宠物的本事不能学习，也不能取消。', 'bug'],
+    ['技能学会了之后取消不了', 'bug'],
+    ['这个功能不能使用', 'bug'],
   ];
   for (const [text, type] of triggered) {
     const intent = detectFeedbackIntent(text);
@@ -130,6 +141,7 @@ test('聊天反馈意图：明确说 App 问题/建议才触发，普通生活�
   const vague = [
     '提交bug', '提交 bug', '我要提交bug', '我想反馈', '报个bug',
     '提交一个bug', '提交一个 bug', '我要报一个bug', '我发现一个bug', '我发现了一个bug', '我遇到一个bug',
+    '那我提个bug。', '那我提个bug吧',
   ];
   for (const text of vague) {
     const intent = detectFeedbackIntent(text);
@@ -161,6 +173,10 @@ test('聊天反馈意图：明确说 App 问题/建议才触发，普通生活�
     '帮我打开这个网页看看',
     '你能登录我的抖音吗',
     '今天好累',
+    '我不能取消明天的约会',
+    '这门课我学不会',
+    '我家宠物不能吃巧克力',
+    '我今天不能聊天了',
   ];
   for (const text of ordinary) {
     assert.equal(detectFeedbackIntent(text), null, `普通聊天不应触发：${text}`);
@@ -395,9 +411,93 @@ test('聊天自动记录反馈：明确问题写入并回复已记下，普通�
     assert.equal(second.page, 'unknown', '未传上下文时服务端补默认页面');
     assert.ok(second.appVersion, '未传版本时服务端补默认版本');
     assert.ok(second.platform, '未传平台时服务端补默认平台');
+
     const allText = JSON.stringify(afterFollowUp.data.feedback);
     assert.ok(!allText.includes('今天心情很平静') && !allText.includes('我昨天去公园散步了'), '只存当前反馈句，不保存历史聊天');
     assert.ok(!allText.includes('提交bug'), '空泛请求原文不入库');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('聊天反馈语义兜底：规则未命中也自动记录；分类失败不影响聊天；提示词禁止编造已提交', async () => {
+  // 模型分类结果只取 kind/type，保存内容始终是用户原话
+  const normalized = feedbackIntentFromClassifier('```json\n{"kind":"bug","content":"模型改写的假内容"}\n```', '我点来点去都没成功');
+  assert.equal(normalized.kind, 'feedback');
+  assert.equal(normalized.type, 'bug');
+  assert.equal(normalized.content, '我点来点去都没成功');
+  assert.equal(feedbackIntentFromClassifier('{"kind":"none"}', '今天心情很好'), null);
+  assert.equal(feedbackIntentFromClassifier('不是 JSON', '随便一句'), null);
+
+  const ownerMsgs = buildOwnerChatMessages({
+    agent: { name: '团子', persona: { tagline: '温柔', traits: ['好奇'], interests: ['云朵'], style: '简短' } },
+    text: '我的问题一直没解决',
+    history: [],
+    memories: [],
+  });
+  assert.match(ownerMsgs[0].content, /不要编造/);
+  assert.match(ownerMsgs[0].content, /开发者/);
+  const clsMsgs = buildFeedbackClassifierMessages('AI宠物的本事不能学习，也不能取消。');
+  assert.match(clsMsgs[0].content, /反馈分类器/);
+  assert.match(clsMsgs[1].content, /<user_message>/);
+
+  assert.equal(detectFeedbackIntent('我点来点去都没成功'), null, '该句不在本地规则词表里，用于验证模型兜底');
+  assert.equal(isFeedbackSubmitFollowUp('可以了，你提交给开发者吧。'), true);
+  assert.equal(isFeedbackSubmitFollowUp('帮我提交给开发者吧'), true);
+  assert.equal(isFeedbackSubmitFollowUp('开发者什么时候修这个bug'), false);
+
+  const provider = {
+    name: 'spy-classifier',
+    label: '测试模型',
+    async chatOwner() { return '嗯嗯，我在听。'; },
+    async classifyFeedback({ text }) {
+      return feedbackIntentFromClassifier(
+        text === '我点来点去都没成功' ? '{"kind":"bug"}' : '{"kind":"none"}',
+        text,
+      );
+    },
+  };
+  const srv = await startTestServer({ provider });
+  try {
+    const user = await registerOnboard(srv.base, 'fb_llm_fallback');
+    const miss = await api(srv.base, '/api/chat', {
+      method: 'POST',
+      cookie: user.cookie,
+      body: { text: '我点来点去都没成功', page: 'home', appVersion: '1.3.0', platform: 'android' },
+    });
+    assert.equal(miss.res.status, 200, JSON.stringify(miss.data));
+    assert.equal(miss.data.reply, `嗯嗯，我在听。\n\n${FEEDBACK_SAVED_TAIL}`, '模型补判为反馈后自动记录并追加已记下文案');
+    const afterMiss = await api(srv.base, '/api/feedback', { cookie: user.cookie });
+    assert.equal(afterMiss.data.feedback.length, 1, '本地规则漏掉的句子由模型兜底写入');
+    assert.equal(afterMiss.data.feedback[0].content, '我点来点去都没成功', '保存用户原话而不是模型生成内容');
+    assert.equal(afterMiss.data.feedback[0].type, 'bug');
+    assert.equal(afterMiss.data.feedback[0].page, 'home');
+
+    const confirm = await api(srv.base, '/api/chat', {
+      method: 'POST',
+      cookie: user.cookie,
+      body: { text: '可以了，你提交给开发者吧。' },
+    });
+    assert.equal(confirm.res.status, 200);
+    assert.equal(confirm.data.reply, FEEDBACK_ALREADY_SAVED_REPLY, '紧接着催促提交时确认此前已记录，不调用模型编造');
+    assert.equal((await api(srv.base, '/api/feedback', { cookie: user.cookie })).data.feedback.length, 1, '催促语不重复保存反馈');
+
+    const casual = await api(srv.base, '/api/chat', { method: 'POST', cookie: user.cookie, body: { text: '今天心情很好' } });
+    assert.equal(casual.res.status, 200);
+    assert.equal(casual.data.reply, '嗯嗯，我在听。', '分类为 none 的普通聊天不改回复、不追加已记下');
+    assert.equal((await api(srv.base, '/api/feedback', { cookie: user.cookie })).data.feedback.length, 1, '普通聊天不写反馈');
+
+    provider.classifyFeedback = async () => { throw new Error('classifier down'); };
+    const originalWarn = console.warn;
+    console.warn = () => {};
+    try {
+      const degraded = await api(srv.base, '/api/chat', { method: 'POST', cookie: user.cookie, body: { text: '我点来点去都没成功' } });
+      assert.equal(degraded.res.status, 200, '语义分类失败时聊天仍正常');
+      assert.equal(degraded.data.reply, '嗯嗯，我在听。', '分类失败不追加已反馈文案');
+      assert.equal((await api(srv.base, '/api/feedback', { cookie: user.cookie })).data.feedback.length, 1, '分类失败不写反馈');
+    } finally {
+      console.warn = originalWarn;
+    }
   } finally {
     await srv.close();
   }

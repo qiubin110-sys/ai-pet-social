@@ -120,13 +120,13 @@ export function publicFeedback(row) {
 /* ================= 聊天里的反馈意图识别 ================= */
 
 // 只有当前这句话明确在说 App 本身的问题、建议或吐槽时才触发；普通生活/情绪/房间社交聊天不触发。
-const APP_ANCHOR_RE = /(?:app|应用|软件|客户端|网页版?|小程序|安卓|android|ios|苹果版|版本|更新后|新版|旧版|界面|页面|屏幕|弹窗|按钮|开关|入口|输入框|表单|登录|注册|退出登录|保存|加载|刷新|下载|安装|更新|设置|设置页|设置里|功能|首页|房间页|访客簿|朋友页|旁观台|我的房间|宠物资料|意见反馈|聊天框|聊天|消息|发送|列表|搜索|账号|密码|验证码|扫码|二维码|通知|权限|隐私)/;
+const APP_ANCHOR_RE = /(?:app|应用|软件|客户端|网页版?|小程序|安卓|android|ios|苹果版|版本|更新后|新版|旧版|界面|页面|屏幕|弹窗|按钮|开关|入口|输入框|表单|登录|注册|退出登录|保存|加载|刷新|下载|安装|更新|设置|设置页|设置里|功能|首页|房间页|访客簿|朋友页|旁观台|我的房间|宠物资料|意见反馈|聊天框|聊天|消息|发送|列表|搜索|账号|密码|验证码|扫码|二维码|通知|权限|隐私|ai宠物|ai智能体|智能体|技能|本事)/;
 
 // 明确的产品故障词：可以单独触发
 const EXPLICIT_FAILURE_RE = /(?:闪退|崩溃|白屏|报错|有bug|出bug|bug了|遇到bug|发现bug|一个bug)/;
 
 // 有歧义的说法：必须同时带有 App/页面/按钮/设置/网页/客户端等产品相关词才判定为 App 问题
-const AMBIGUOUS_ISSUE_RE = /(?:卡住|卡了|卡死|卡顿|死机|进不去|点不了|点不动|打不开|转圈圈|转圈|没反应|没有反应|不好用|不好使|用不了|不能用|不生效|没生效|登录不上|登录不了|登不上|注册不了|保存不了|保存不上|发不出去|发不出|按钮.{0,8}(?:不行|坏|没反应)|找不到入口|入口找不到|没入口|没有入口|找不到按钮|太卡|好卡|很卡|太慢|好慢|很慢|难用|有问题|出问题|故障|不显示|显示不出|加载不出|加载失败|加载慢|一直加载|刷新不了|更新不了|下载不了|装不上|消失了|不见了|被清空|清空了|丢了|空白|闪一下|占位|找不到|无法删除|删除不了|改不了|失败)/;
+const AMBIGUOUS_ISSUE_RE = /(?:卡住|卡了|卡死|卡顿|死机|进不去|点不了|点不动|打不开|转圈圈|转圈|没反应|没有反应|不好用|不好使|用不了|不能用|不生效|没生效|登录不上|登录不了|登不上|注册不了|保存不了|保存不上|发不出去|发不出|按钮.{0,8}(?:不行|坏|没反应)|找不到入口|入口找不到|没入口|没有入口|找不到按钮|太卡|好卡|很卡|太慢|好慢|很慢|难用|有问题|出问题|故障|不显示|显示不出|加载不出|加载失败|加载慢|一直加载|刷新不了|更新不了|下载不了|装不上|消失了|不见了|被清空|清空了|丢了|空白|闪一下|占位|找不到|无法删除|删除不了|改不了|失败|(?:不能|无法|没法|不可以|不支持)[^]{0,6}?(?:取消|学习|学会|使用|打开|关闭|删除|删掉|修改|编辑|保存|发送|登录|注册|退出|生效|工作|显示|加载|刷新|下载|安装|更新|搜索|添加|输入)|(?:取消|学习|学会|关闭|删除|修改|编辑|保存|打开|使用|登录|注册|退出|下载|安装|更新|搜索|添加)[^]{0,6}?(?:不了|不能|不行|没反应|没有反应))/;
 
 const UI_OBJECT_RE = /(?:按钮|入口|页面|界面|设置|保存|登录|注册|加载|刷新|聊天框|输入框|发送|开关|功能|首页|房间页|访客簿|朋友页|宠物资料|意见反馈|弹窗|屏幕|列表|列表页|搜索结果)/;
 
@@ -137,17 +137,56 @@ const SUGGESTION_PHRASE_RE = /(?:提|给)(?:个|一个|点)?建议|功能建议|
 const SUGGESTION_CHANGE_RE = /(?:建议|希望|能不能|可不可以|能否|要是能|如果能|如果可以|可以不可以)[^]{0,24}?(?:加|增加|添加|新增|支持|做个|出个|改一下|改个|优化|加上|放个|提供)/;
 
 // 只表示「想反馈/发现了一个 bug」但还没说出具体问题的整句（必须整句匹配，带具体描述时不命中）
-const VAGUE_FEEDBACK_RE = /^(?:我)?(?:(?:想|要|想要|准备|来)?(?:提交|反馈|报|提|上报|反映|报告)(?:了)?(?:一下|一个|个|条|一条|点)?(?:bug|问题|反馈|建议|意见|故障|错误)?(?:给你|给开发者|给官方)?(?:一下)?(?:呀|啊|吧|哦|了|啦)?|(?:刚刚?|刚才|今天|好像|似乎|不小心)?(?:发现|遇到|碰到|看到)(?:了)?(?:一下|一个|个|条|一条|点)?(?:bug|问题|故障|错误)(?:了|啦|呀|啊|吧|哦)?)$/;
+const VAGUE_FEEDBACK_RE = /^(?:那|嗯|呃|哎|好的?|行|然后|所以|对了|那个)*(?:我)?(?:(?:想|要|想要|准备|来)?(?:提交|反馈|报|提|上报|反映|报告)(?:了)?(?:一下|一个|个|条|一条|点)?(?:bug|问题|反馈|建议|意见|故障|错误)?(?:给你|给开发者|给官方)?(?:一下)?(?:呀|啊|吧|哦|了|啦)?|(?:刚刚?|刚才|今天|好像|似乎|不小心)?(?:发现|遇到|碰到|看到)(?:了)?(?:一下|一个|个|条|一条|点)?(?:bug|问题|故障|错误)(?:了|啦|呀|啊|吧|哦)?)$/;
 
 const COMPLAINT_RE = /(?:吐槽|太坑|坑人|烦死|气死|受不了)/;
 
 export const FEEDBACK_SAVED_TAIL = '我记下来了，会反馈给开发者';
 export const FEEDBACK_ASK_DETAIL_REPLY = '遇到什么问题或想提什么建议？直接告诉我就行，我会记下来反馈给开发者。';
+export const FEEDBACK_ALREADY_SAVED_REPLY = '好，这条已经记下来了，会反馈给开发者。';
 
 export function looksLikeVagueFeedbackRequest(text) {
   const t = normalizeForMatch(text);
   if (!t) return false;
   return VAGUE_FEEDBACK_RE.test(t) || /^(?:意见反馈|我要反馈|我想反馈|反馈一下)$/.test(t);
+}
+
+/** 用户紧接着说「可以了，你提交给开发者吧」这类催促语：不再重复保存，只确认此前已记录的那条。 */
+export function isFeedbackSubmitFollowUp(text) {
+  const t = normalizeForMatch(text);
+  if (!t || t.length > 24) return false;
+  return /^(?:可以了|好了|行|嗯|好|现在|那)?(?:你)?(?:帮我|把我|把它|把这条)?(?:提交|反馈|转交|转发|发给|送给|捎给|交给|转给|报给)(?:给|到)?开发者(?:吧|一下|呀|啊|哦|啦)?$/.test(t);
+}
+
+/**
+ * 把模型分类结果收敛成与 detectFeedbackIntent 相同的结构。
+ * 模型只决定 kind/type，保存内容始终是用户当前这句原文，不采用模型生成的任何文本。
+ */
+export function feedbackIntentFromClassifier(raw, text) {
+  const clean = typeof text === 'string' ? stripUnsafeChars(text).trim() : '';
+  if (!clean) return null;
+  let parsed = raw;
+  if (typeof raw === 'string') {
+    const match = raw.match(/\{[\s\S]*?\}/);
+    if (!match) return null;
+    try {
+      parsed = JSON.parse(match[0]);
+    } catch {
+      return null;
+    }
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+  const kind = String(parsed.kind || parsed.verdict || '').trim().toLowerCase();
+  if (kind === 'none' || !kind) return null;
+  if (kind === 'ask_detail') {
+    return { kind: 'ask_detail', type: null, content: clean, summary: feedbackSummary(clean, 48) };
+  }
+  let type = null;
+  if (kind === 'bug') type = 'bug';
+  else if (kind === 'suggestion') type = 'suggestion';
+  else if (kind === 'other') type = 'other';
+  if (!type) return null;
+  return { kind: 'feedback', type, content: clean, summary: feedbackSummary(clean, 48) };
 }
 
 export function looksLikeFeedbackSuggestion(text) {
