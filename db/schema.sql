@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS feedback (
   content TEXT NOT NULL,
   type TEXT NOT NULL DEFAULT 'bug',
   status TEXT NOT NULL DEFAULT 'pending',
+  resolution TEXT NOT NULL DEFAULT '',
   page TEXT NOT NULL DEFAULT 'unknown',
   app_version TEXT NOT NULL DEFAULT '',
   platform TEXT NOT NULL DEFAULT '',

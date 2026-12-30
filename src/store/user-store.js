@@ -56,6 +56,7 @@ export class JsonUserStore {
       content: row.content || '',
       type: row.type || 'bug',
       status: row.status || 'pending',
+      resolution: row.resolution || '',
       page: row.page || '',
       appVersion: row.appVersion || row.app_version || '',
       platform: row.platform || '',

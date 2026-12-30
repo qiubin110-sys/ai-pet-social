@@ -301,8 +301,8 @@ export class D1UserStore {
   async insertFeedback(row) {
     await this.db
       .prepare(
-        'INSERT INTO feedback (id, user_id, content, type, status, page, app_version, platform, day, created_at, updated_at) ' +
-          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO feedback (id, user_id, content, type, status, resolution, page, app_version, platform, day, created_at, updated_at) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .bind(
         row.id,
@@ -310,6 +310,7 @@ export class D1UserStore {
         row.content,
         row.type || 'bug',
         row.status || 'pending',
+        row.resolution || '',
         row.page || '',
         row.appVersion || '',
         row.platform || '',
@@ -326,8 +327,8 @@ export class D1UserStore {
     const limitSafe = Math.max(1, Math.floor(Number(dailyLimit) || 10));
     const res = await this.db
       .prepare(
-        'INSERT INTO feedback (id, user_id, content, type, status, page, app_version, platform, day, created_at, updated_at) ' +
-          'SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? ' +
+        'INSERT INTO feedback (id, user_id, content, type, status, resolution, page, app_version, platform, day, created_at, updated_at) ' +
+          'SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? ' +
           'WHERE (SELECT COUNT(*) FROM feedback WHERE user_id = ? AND day = ?) < ?',
       )
       .bind(
@@ -336,6 +337,7 @@ export class D1UserStore {
         row.content,
         row.type || 'bug',
         row.status || 'pending',
+        row.resolution || '',
         row.page || '',
         row.appVersion || '',
         row.platform || '',
@@ -356,7 +358,7 @@ export class D1UserStore {
     const max = Math.max(1, Math.min(50, Number(limit) || 20));
     const res = await this.db
       .prepare(
-        'SELECT id, user_id AS userId, content, type, status, page, app_version AS appVersion, platform, day, ' +
+        'SELECT id, user_id AS userId, content, type, status, resolution, page, app_version AS appVersion, platform, day, ' +
           'created_at AS createdAt, updated_at AS updatedAt ' +
           'FROM feedback WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?',
       )
@@ -369,7 +371,7 @@ export class D1UserStore {
   async deleteFeedback(id, userId) {
     const row = await this.db
       .prepare(
-        'SELECT id, user_id AS userId, content, type, status, page, app_version AS appVersion, platform, day, ' +
+        'SELECT id, user_id AS userId, content, type, status, resolution, page, app_version AS appVersion, platform, day, ' +
           'created_at AS createdAt, updated_at AS updatedAt FROM feedback WHERE id = ? AND user_id = ?',
       )
       .bind(id, userId)

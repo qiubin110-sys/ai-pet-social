@@ -591,8 +591,10 @@ test('反馈内容校验单元：长度边界与敏感词', () => {
     nowMs: Date.parse('2026-12-31T16:30:00.000Z'),
   });
   assert.equal(rec.type, 'other');
+  assert.equal(rec.resolution, '');
   assert.equal(rec.day, '2027-01-01', '按 Asia/Shanghai 自然日计日（UTC 16:30 已是次日 00:30）');
   assert.equal(publicFeedback(rec).userId, 'usr_unit');
+  assert.equal(publicFeedback({ ...rec, status: 'fixed', resolution: '已修复，1.4.0 上线' }).resolution, '已修复，1.4.0 上线');
 });
 
 test('Worker / D1 / schema 接线：feedback 表、D1 方法、Node 与 Worker 路由一致', () => {
@@ -604,7 +606,7 @@ test('Worker / D1 / schema 接线：feedback 表、D1 方法、Node 与 Worker �
   const serverSrc = fs.readFileSync(path.join(root, 'src/server.js'), 'utf8');
 
   assert.match(schema, /CREATE TABLE IF NOT EXISTS feedback \(/);
-  for (const col of ['id TEXT PRIMARY KEY', 'user_id TEXT NOT NULL', 'content TEXT NOT NULL', 'type TEXT NOT NULL', 'status TEXT NOT NULL', 'page TEXT NOT NULL', 'app_version TEXT NOT NULL', 'platform TEXT NOT NULL', 'day TEXT NOT NULL', 'created_at TEXT NOT NULL', 'updated_at TEXT NOT NULL']) {
+  for (const col of ['id TEXT PRIMARY KEY', 'user_id TEXT NOT NULL', 'content TEXT NOT NULL', 'type TEXT NOT NULL', 'status TEXT NOT NULL', "resolution TEXT NOT NULL DEFAULT ''", 'page TEXT NOT NULL', 'app_version TEXT NOT NULL', 'platform TEXT NOT NULL', 'day TEXT NOT NULL', 'created_at TEXT NOT NULL', 'updated_at TEXT NOT NULL']) {
     assert.ok(schema.includes(col), `feedback 表缺少字段：${col}`);
   }
   assert.match(schema, /CREATE INDEX IF NOT EXISTS idx_feedback_user_time ON feedback\(user_id, created_at\)/);
@@ -727,4 +729,6 @@ test('前端结构：聊天窗口无任何反馈确认条/按钮，输入区无�
   assert.ok(!css.includes('.msg-col'));
   assert.ok(css.includes('.feedback-sheet'));
   assert.ok(css.includes('.feedback-item'));
+  assert.ok(appJs.includes('处理说明：'), '我的反馈展示处理说明');
+  assert.ok(css.includes('.feedback-item-resolution'));
 });

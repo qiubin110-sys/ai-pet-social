@@ -137,6 +137,18 @@ npm test                    # node --test，共 14 项
 
 Windows 也可以直接双击 `start.bat`（自动打开浏览器）。
 
+### 4.1 用户反馈处理（每次改代码前必做）
+
+**任何代码更新、改 bug、做新功能之前，先核查用户反馈，并判断是否与本次改动相关。**
+
+```powershell
+npm run feedback:check   # 查看待处理/处理中的反馈，纳入本次开发判断
+npm run feedback:list -- --status all
+npm run feedback:update -- <id> --status processing --note "处理说明"
+```
+
+完整状态流转、处理口径和给代码执行会话的提示词要求见 [`docs/反馈处理工作流.md`](docs/反馈处理工作流.md)。
+
 ---
 
 ## 5. 云端部署命令（Cloudflare Pages + D1）

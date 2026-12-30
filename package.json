@@ -9,7 +9,11 @@
     "dev": "node --watch src/server.js",
     "test": "node --test",
     "build:pages": "node scripts/build-pages.mjs",
-    "deploy:pages": "node scripts/build-pages.mjs && wrangler pages deploy dist-pages --project-name ai-pet-social --branch main --commit-dirty=true"
+    "deploy:pages": "node scripts/build-pages.mjs && wrangler pages deploy dist-pages --project-name ai-pet-social --branch main --commit-dirty=true",
+    "feedback:check": "node scripts/feedback-workflow.mjs check",
+    "feedback:list": "node scripts/feedback-workflow.mjs list",
+    "feedback:show": "node scripts/feedback-workflow.mjs show",
+    "feedback:update": "node scripts/feedback-workflow.mjs update"
   },
   "engines": {
     "node": ">=22"

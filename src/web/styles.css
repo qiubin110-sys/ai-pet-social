@@ -1254,5 +1254,7 @@ html.native-app .web-download-entry { display: none !important; }
 }
 .feedback-delete-btn:disabled { opacity: 0.5; cursor: default; }
 .feedback-item-content { margin: 7px 0 5px; font-size: 12px; line-height: 1.55; color: #4a3d5c; overflow-wrap: anywhere; white-space: pre-wrap; }
+.feedback-item-resolution { margin: 0 0 6px; padding: 7px 9px; border-radius: 10px; background: rgba(240, 232, 251, 0.72); font-size: 11.5px; line-height: 1.5; color: #5b4b70; overflow-wrap: anywhere; }
+.feedback-item-resolution b { font-weight: 700; color: #7c5f98; }
 .feedback-item-time { font-size: 10.5px; color: #a195b1; }
 .feedback-list .empty-tip { padding: 14px 8px; }

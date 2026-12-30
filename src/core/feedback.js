@@ -17,6 +17,7 @@ export const FEEDBACK_DAILY_LIMIT = 10;
 export const FEEDBACK_LIST_LIMIT = 20;
 export const FEEDBACK_TYPES = ['bug', 'suggestion', 'other'];
 export const FEEDBACK_STATUSES = ['pending', 'processing', 'fixed', 'rejected'];
+export const FEEDBACK_RESOLUTION_MAX_CHARS = 300;
 
 const TYPE_ALIASES = {
   bug: 'bug',
@@ -92,6 +93,7 @@ export function buildFeedbackRecord({ userId, content, type, context, nowMs = Da
     content: cleanContent,
     type: cleanType,
     status: 'pending',
+    resolution: '',
     page: ctx.page,
     appVersion: ctx.appVersion,
     platform: ctx.platform,
@@ -109,6 +111,7 @@ export function publicFeedback(row) {
     content: row.content || '',
     type: row.type || 'bug',
     status: row.status || 'pending',
+    resolution: row.resolution || '',
     page: row.page || '',
     appVersion: row.appVersion || row.app_version || '',
     platform: row.platform || '',

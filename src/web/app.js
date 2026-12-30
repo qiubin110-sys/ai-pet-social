@@ -1701,6 +1701,7 @@
           '<button type="button" class="feedback-delete-btn" data-delete-feedback="' + esc(item.id) + '"' + (deleting ? ' disabled' : '') + '>' + (deleting ? '删除中…' : '删除') + '</button>' +
         '</div>' +
         '<p class="feedback-item-content">' + esc(feedbackSummaryText(item.content, 120)) + '</p>' +
+        (item.resolution ? '<p class="feedback-item-resolution"><b>处理说明：</b>' + esc(feedbackSummaryText(item.resolution, 200)) + '</p>' : '') +
         '<small class="feedback-item-time">' + esc(formatFeedbackTime(item.createdAt)) + '</small>' +
       '</div>';
     }).join('');
