@@ -494,6 +494,81 @@ html.native-app .web-download-entry { display: none !important; }
 .room-meta { display: flex; gap: 7px; flex-wrap: wrap; }
 .meta-pill { font-size: 11px; font-weight: 650; color: #66587a; background: rgba(255, 255, 255, 0.85); padding: 5px 9px; border-radius: 99px; border: 1px solid rgba(255, 255, 255, 0.95); }
 .meta-pill.live { color: #2f8c69; background: #e8f8f1; }
+.room-edit-entry { font-family: inherit; cursor: pointer; line-height: 1.3; }
+.room-edit-entry:active { transform: scale(0.97); }
+
+/* ===== 编辑房间弹层 ===== */
+.room-edit-sheet .ob-label { margin: 10px 2px 5px; }
+.room-edit-sheet .ob-input { font-size: 14px; padding: 11px 12px; border-radius: 14px; box-shadow: 0 4px 12px rgba(120, 90, 140, 0.08); }
+.room-edit-textarea { resize: vertical; min-height: 62px; max-height: 140px; font-family: inherit; line-height: 1.5; }
+.room-edit-limit { font-weight: 500; color: #a195b1; margin-left: 5px; }
+.room-edit-tags { display: flex; flex-wrap: wrap; gap: 6px; min-height: 28px; align-items: center; }
+.room-edit-tags-empty { font-size: 11.5px; color: #a195b1; }
+.room-edit-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 650;
+  color: #6f5d8c;
+  background: linear-gradient(135deg, #fff0e8, #ede5ff);
+  border-radius: 99px;
+  padding: 4px 5px 4px 9px;
+}
+.room-edit-tag button {
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.75);
+  color: #7d6b96;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+.room-edit-tag-row { display: flex; gap: 7px; align-items: center; margin-top: 7px; }
+.room-edit-tag-row .ob-input { flex: 1; min-width: 0; }
+.room-edit-add-tag { flex: none; padding: 10px 14px; border-radius: 14px; font-size: 12.5px; }
+.room-edit-quick { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.room-quick-tag {
+  border: 1px dashed rgba(170, 150, 200, 0.45);
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.6);
+  color: #7e6d98;
+  font-size: 11px;
+  padding: 4px 9px;
+  cursor: pointer;
+}
+.room-quick-tag:disabled { opacity: 0.45; cursor: default; }
+.admission-options { display: flex; flex-direction: column; gap: 6px; }
+.admission-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  background: rgba(255, 255, 255, 0.72);
+  border-radius: 14px;
+  padding: 9px 11px;
+  color: var(--ink);
+  cursor: pointer;
+  font-family: inherit;
+  box-shadow: 0 4px 12px rgba(120, 90, 140, 0.06);
+}
+.admission-option b { font-size: 12.5px; white-space: nowrap; }
+.admission-option small { font-size: 10.5px; color: #9184a3; }
+.admission-option.selected {
+  background: linear-gradient(135deg, #fff0e7, #eee6ff);
+  box-shadow: 0 0 0 2px #fff, 0 5px 14px rgba(150, 120, 190, 0.15);
+}
+.admission-desc { margin: 6px 2px 0; font-size: 11px; color: #8f829f; line-height: 1.5; }
+.room-edit-error { min-height: 17px; margin: 6px 2px 0; font-size: 11.5px; color: #c65f5f; line-height: 1.4; }
+.room-edit-actions { display: flex; gap: 8px; margin-top: 8px; }
+.room-edit-actions .ghost-btn,
+.room-edit-actions .primary-btn { flex: 1; padding: 12px 10px; border-radius: 16px; font-size: 13.5px; }
+.room-edit-actions .ghost-btn:disabled { opacity: 0.5; cursor: default; }
 
 .members { display: flex; flex-direction: column; gap: 8px; }
 .member { display: flex; align-items: center; gap: 9px; padding: 7px 8px; border-radius: 16px; background: rgba(255, 255, 255, 0.65); }
@@ -680,6 +755,7 @@ html.native-app .web-download-entry { display: none !important; }
 .room-info span { font-size: 11.5px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .room-info small { font-size: 10px; color: #aa9dbb; }
 .small-btn { border: 0; border-radius: 99px; background: linear-gradient(135deg, #ffb49c, #ff917f); color: #fff; font-weight: 700; font-size: 12px; padding: 8px 12px; cursor: pointer; white-space: nowrap; flex: none; }
+.small-btn:disabled { opacity: 0.55; cursor: default; }
 .empty-tip { font-size: 12px; color: #a497b4; text-align: center; padding: 18px 8px; line-height: 1.6; }
 
 /* ===== toast ===== */

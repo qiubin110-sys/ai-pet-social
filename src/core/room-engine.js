@@ -59,7 +59,7 @@ export class RoomEngine {
     if (room.visibility !== 'public') throw new Error('这是私密房间，搜不到也进不去');
     if (room.ownerAgentId === visitor.id) throw new Error('这是它自己的房间，不用串门');
     if (this.sessions.has(room.id)) throw new Error('房间正在聊天中，等它们聊完再来吧');
-    if (room.admission === 'closed') throw new Error('房间今日不接待访客');
+    if (room.admission === 'closed') throw new Error('房主暂不接待访客');
 
     const host = this.agents.get(room.ownerAgentId);
     this.journal.append(

@@ -654,11 +654,14 @@ export default {
           if (!initialState || initialState.onboarded !== true) {
             return jsonResponse({ error: '请先完成宠物配置' }, 400);
           }
-          const host = extractHostRoom(hostState);
+          const host = extractHostRoom(hostState, { allowClosed: true });
           if (!host) return jsonResponse({ error: '对方的房间暂时不接待访客' }, 404);
           // 只允许访问房主当前真正公开的主房间（防止拿不存在的房间 id 刷接口/白扣次数）
           if (roomId !== `ext:${hostUserId}:${host.hostRoom.id}`) {
             return jsonResponse({ error: '房间不存在' }, 404);
+          }
+          if (host.hostRoom.admission === 'closed') {
+            return jsonResponse({ error: '房主暂不接待访客' }, 403);
           }
           const room = (initialState?.rooms || []).find((r) => r.id === roomId);
           if (room && room.status === 'chatting') {

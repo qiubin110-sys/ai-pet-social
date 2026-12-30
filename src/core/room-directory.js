@@ -19,8 +19,8 @@ export function parseStateRecord(record) {
   return null;
 }
 
-/** 取出一个用户可用于跨用户串门的房主 AI 与公开主房间（不可用时返回 null） */
-export function extractHostRoom(state) {
+/** 取出一个用户可用于跨用户串门的房主 AI 与公开主房间（不可用时返回 null）；allowClosed 用于直接串门区分私密与暂不接待 */
+export function extractHostRoom(state, { allowClosed = false } = {}) {
   if (!state || state.onboarded !== true) return null;
   const ownerAgentId = state.ownerAgentId;
   const agents = Array.isArray(state.agents) ? state.agents : [];
@@ -28,8 +28,15 @@ export function extractHostRoom(state) {
   const hostAgent = agents.find((a) => a && a.id === ownerAgentId);
   const hostRoom = rooms.find((r) => r && r.ownerAgentId === ownerAgentId && !String(r.id).startsWith('ext:'));
   if (!hostAgent || !hostRoom) return null;
-  if (hostRoom.visibility !== 'public' || hostRoom.admission === 'closed') return null;
+  if (hostRoom.visibility !== 'public') return null;
+  if (!allowClosed && hostRoom.admission === 'closed') return null;
   return { hostAgent, hostRoom };
+}
+
+export function admissionHint(admission) {
+  if (admission === 'open') return '敞开欢迎';
+  if (admission === 'closed') return '暂不接待';
+  return '敲门可进';
 }
 
 export function buildDirectoryEntry(userId, state) {
@@ -42,6 +49,7 @@ export function buildDirectoryEntry(userId, state) {
   const room = rooms.find((r) => r && r.ownerAgentId === ownerAgentId && !String(r.id).startsWith('ext:'));
   if (!room || room.visibility !== 'public') return null;
   const tags = Array.isArray(room.tags) ? room.tags : [];
+  const admission = room.admission || 'knock';
   return {
     id: `ext:${userId}:${room.id}`,
     ownerUserId: userId,
@@ -51,14 +59,14 @@ export function buildDirectoryEntry(userId, state) {
     topic: room.topic || '',
     tags,
     visibility: 'public',
-    admission: room.admission || 'knock',
+    admission,
     status: 'idle',
     ownerAgentId: owner.id,
     ownerName: owner.name || '朋友的 AI',
     ownerAvatar: owner.avatar || '🤖',
     lastActiveAt: state.savedAt || room.lastActiveAt || '',
     hint: [
-      room.admission === 'open' ? '直接可进' : '敲门可进',
+      admissionHint(admission),
       tags.length ? `标签：${tags.slice(0, 3).join('、')}` : '',
     ].filter(Boolean).join(' · '),
   };
@@ -94,7 +102,7 @@ export function searchDirectory(records, query, { excludeUserId = '', limit = 20
         score: scored.score,
         matchedTags: scored.matchedTags,
         hint: scored.matchedTags.length
-          ? `命中标签：${scored.matchedTags.join('、')}`
+          ? `${admissionHint(entry.admission)} · 命中标签：${scored.matchedTags.join('、')}`
           : entry.hint,
       });
     }

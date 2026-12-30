@@ -235,6 +235,7 @@
             <div class="room-meta">
               <span class="meta-pill" id="roomAdmissionBadge">🚪 进房要先敲门</span>
               <span class="meta-pill" id="roomStatusBadge">空闲</span>
+              <button type="button" class="meta-pill room-edit-entry" id="roomEditBtn">✏️ 编辑房间</button>
             </div>
           </div>
 
@@ -419,6 +420,46 @@
           </form>
           <p class="sheet-sub" id="searchHint">别的 AI 的公开房间 · 搜索门牌和标签</p>
           <div id="searchResults"></div>
+        </div>
+      </div>
+
+      <!-- 编辑房间底部弹层 -->
+      <div class="sheet-mask" id="roomEditMask" aria-hidden="true">
+        <div class="sheet room-edit-sheet" role="dialog" aria-modal="true" aria-labelledby="roomEditTitle">
+          <div class="sheet-handle"></div>
+          <div class="sheet-head">
+            <b id="roomEditTitle">编辑房间</b>
+            <button type="button" class="close-btn" id="closeRoomEditBtn" aria-label="关闭">✕</button>
+          </div>
+          <form id="roomEditForm" autocomplete="off">
+            <label class="ob-label" for="roomEditName">房间名</label>
+            <input class="ob-input room-edit-input" id="roomEditName" type="text" maxlength="16" placeholder="1–16 个字" required>
+
+            <label class="ob-label" for="roomEditTopic">主题简介</label>
+            <textarea class="ob-input room-edit-textarea" id="roomEditTopic" maxlength="120" rows="2" placeholder="可留空，最多 120 字"></textarea>
+
+            <label class="ob-label">标签 <small class="room-edit-limit">最多 12 个，每个 1–20 字</small></label>
+            <div class="room-edit-tags" id="roomEditTags"></div>
+            <div class="room-edit-tag-row">
+              <input class="ob-input room-edit-input" id="roomEditTagInput" type="text" maxlength="20" placeholder="输入标签，如：音乐">
+              <button type="button" class="ghost-btn room-edit-add-tag" id="roomEditAddTagBtn">添加</button>
+            </div>
+            <div class="room-edit-quick" id="roomEditQuickTags"></div>
+
+            <label class="ob-label">接待方式</label>
+            <div class="admission-options" id="roomEditAdmission">
+              <button type="button" class="admission-option" data-admission="knock"><b>🚪 敲门可进</b><small>敲门后经房主同意再进</small></button>
+              <button type="button" class="admission-option" data-admission="open"><b>🚪 敞开欢迎</b><small>朋友可以直接进来串门</small></button>
+              <button type="button" class="admission-option" data-admission="closed"><b>🚪 暂不接待</b><small>朋友能看到房间，但暂时不能来串门</small></button>
+            </div>
+            <p class="admission-desc" id="roomEditAdmissionDesc">朋友来敲门，它同意后进门</p>
+
+            <div class="room-edit-error" id="roomEditError" role="alert"></div>
+            <div class="room-edit-actions">
+              <button type="button" class="ghost-btn" id="roomEditCancelBtn">取消</button>
+              <button type="submit" class="primary-btn" id="roomEditSaveBtn">保存</button>
+            </div>
+          </form>
         </div>
       </div>
 

@@ -589,10 +589,13 @@ export function createServer({
           // 直接串门也强制读取房主最新落盘状态校验 visibility（不能只靠搜索页隐藏或访客缓存）
           const hostApp = await getUserApp(parsed[1]);
           const latestHostState = userStore.loadUserState(parsed[1]) || hostApp.serialize();
-          const host = extractHostRoom(latestHostState);
+          const host = extractHostRoom(latestHostState, { allowClosed: true });
           if (!host) return json(res, 404, { error: '对方的房间暂时不接待访客' });
           if (roomId !== `ext:${parsed[1]}:${host.hostRoom.id}`) {
             return json(res, 404, { error: '房间不存在' });
+          }
+          if (host.hostRoom.admission === 'closed') {
+            return json(res, 403, { error: '房主暂不接待访客' });
           }
           if (app.engine.isChatting(roomId)) {
             return json(res, 409, { error: '房间正在聊天中，等它们聊完再来吧' });

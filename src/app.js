@@ -10,9 +10,11 @@ import { httpError } from './core/errors.js';
 import { computeCompanionDays, shanghaiDay } from './core/daily.js';
 import {
   LIMITS,
+  countChars,
   moderationCategory,
   requireText,
   sanitizeOneLine,
+  stripUnsafeChars,
 } from './core/moderation.js';
 
 const CORE_SKILL_IDS = CORE_SKILLS.map((s) => s.id);
@@ -343,21 +345,106 @@ export function createApp(options = {}) {
     return snapshot();
   }
 
-  /** 我的房间设置：复用主房间 visibility 字段（public / private），默认公开 */
+  /** 我的房间设置：支持 name / topic / tags / admission / visibility 部分更新 */
   function updateRoomSettings(input = {}) {
     input = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
-    if (input.visibility !== 'public' && input.visibility !== 'private') {
-      throw httpError(400, '房间可见性参数不正确');
-    }
     if (!onboarded) throw httpError(400, '请先完成宠物配置');
     const room = registry.rooms.find((r) => r.ownerAgentId === ownerAgentId && !String(r.id).startsWith('ext:'));
     if (!room) throw httpError(404, '房间不存在');
-    room.visibility = input.visibility;
-    journal.append('room.visibility_updated', {
-      roomId: room.id,
-      roomName: room.name,
-      visibility: room.visibility,
-    }, { roomId: room.id, scope: 'system' });
+
+    const has = (key) => Object.prototype.hasOwnProperty.call(input, key);
+    let nextName = room.name;
+    let nextTopic = room.topic || '';
+    let nextTags = Array.isArray(room.tags) ? room.tags.slice() : [];
+    let nextAdmission = room.admission || 'knock';
+    let nextVisibility = room.visibility === 'private' ? 'private' : 'public';
+
+    if (has('name')) {
+      nextName = requireText(input.name, {
+        field: '房间名',
+        maxChars: LIMITS.ROOM_NAME_MAX_CHARS,
+        moderation: true,
+      });
+    }
+    if (has('topic')) {
+      if (typeof input.topic !== 'string') throw httpError(400, '主题简介格式不正确');
+      const cleanTopic = stripUnsafeChars(input.topic).replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (countChars(cleanTopic) > LIMITS.ROOM_TOPIC_MAX_CHARS) {
+        throw httpError(400, `主题简介太长了（最多 ${LIMITS.ROOM_TOPIC_MAX_CHARS} 字）`);
+      }
+      if (moderationCategory(cleanTopic)) {
+        throw httpError(400, '主题简介包含不适合发布的内容，请换一种说法');
+      }
+      nextTopic = cleanTopic;
+    }
+    if (has('tags')) {
+      if (!Array.isArray(input.tags)) throw httpError(400, '标签格式不正确');
+      if (input.tags.length > LIMITS.ROOM_TAGS_MAX) {
+        throw httpError(400, `标签最多 ${LIMITS.ROOM_TAGS_MAX} 个`);
+      }
+      const cleanedTags = [];
+      const seen = new Set();
+      for (const rawTag of input.tags) {
+        if (typeof rawTag !== 'string') throw httpError(400, '标签格式不正确');
+        const tag = stripUnsafeChars(rawTag).trim().replace(/^#+/, '').trim();
+        if (!tag) continue;
+        if (countChars(tag) > LIMITS.ROOM_TAG_MAX_CHARS) {
+          throw httpError(400, `标签太长了（每个最多 ${LIMITS.ROOM_TAG_MAX_CHARS} 字）`);
+        }
+        if (moderationCategory(tag)) {
+          throw httpError(400, '标签包含不适合发布的内容，请换一种说法');
+        }
+        const key = tag.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        cleanedTags.push(tag);
+      }
+      nextTags = cleanedTags;
+    }
+    if (has('admission')) {
+      if (!['knock', 'open', 'closed'].includes(input.admission)) {
+        throw httpError(400, '接待方式参数不正确');
+      }
+      nextAdmission = input.admission;
+    }
+    if (has('visibility')) {
+      if (input.visibility !== 'public' && input.visibility !== 'private') {
+        throw httpError(400, '房间可见性参数不正确');
+      }
+      nextVisibility = input.visibility;
+    }
+
+    const touched = has('name') || has('topic') || has('tags') || has('admission') || has('visibility');
+    if (!touched) return snapshot();
+
+    if (has('name') || has('topic') || has('tags')) {
+      room.name = nextName;
+      room.topic = nextTopic;
+      room.tags = nextTags;
+      journal.append('room.updated', {
+        roomId: room.id,
+        roomName: room.name,
+        name: room.name,
+        topic: room.topic,
+        tags: room.tags,
+      }, { roomId: room.id, scope: 'system' });
+    }
+    if (has('admission')) {
+      room.admission = nextAdmission;
+      journal.append('room.admission_updated', {
+        roomId: room.id,
+        roomName: room.name,
+        admission: room.admission,
+      }, { roomId: room.id, scope: 'system' });
+    }
+    if (has('visibility')) {
+      room.visibility = nextVisibility;
+      journal.append('room.visibility_updated', {
+        roomId: room.id,
+        roomName: room.name,
+        visibility: room.visibility,
+      }, { roomId: room.id, scope: 'system' });
+    }
     saveSoon();
     return snapshot();
   }

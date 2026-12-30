@@ -38,6 +38,14 @@
 
   var onboarding = null;
   var obStep = 1;
+  var roomEditDraft = null;
+  var roomEditSaving = false;
+  var ROOM_QUICK_TAGS = ['音乐', '夜聊', '慢生活', '植物', '电影', '散步'];
+  var ROOM_ADMISSION_DESC = {
+    knock: '朋友来敲门，它同意后进门',
+    open: '朋友可以直接进来串门',
+    closed: '朋友能看到房间，但暂时不能来串门',
+  };
   var OB_PERSONALITIES = {
     soft: { name: '温柔治愈' },
     curious: { name: '好奇活泼' },
@@ -703,9 +711,9 @@
     }).join('');
     $('#roomTopic').textContent = room.topic || '';
 
-    var adm = room.admission === 'open' ? '🚪 敞开欢迎' : room.admission === 'closed' ? '🚪 今日不接待' : '🚪 进房要先敲门';
+    var adm = room.admission === 'open' ? '🚪 敞开欢迎' : room.admission === 'closed' ? '🚪 暂不接待' : '🚪 进房要先敲门';
     var admBadge = $('#roomAdmissionBadge');
-    admBadge.textContent = adm;
+    if (admBadge) admBadge.textContent = adm;
     var stBadge = $('#roomStatusBadge');
     stBadge.textContent = room.status === 'chatting' ? '● 聊天中' : '空闲';
     stBadge.classList.toggle('live', room.status === 'chatting');
@@ -788,6 +796,186 @@
         ? '<div class="proposal-title">等你批准的技能申请</div>' + pending.map(renderProposalCard).join('')
         : '';
     }
+  }
+
+  /* ================= 编辑房间 ================= */
+
+  function showRoomEditError(message) {
+    var el = $('#roomEditError');
+    if (el) el.textContent = message || '';
+  }
+
+  function renderRoomEditTags() {
+    if (!roomEditDraft) return;
+    var tagsEl = $('#roomEditTags');
+    if (tagsEl) {
+      tagsEl.innerHTML = roomEditDraft.tags.length
+        ? roomEditDraft.tags.map(function (t, i) {
+            return '<span class="room-edit-tag">#' + esc(t) +
+              '<button type="button" data-remove-tag="' + i + '" aria-label="删除标签 ' + esc(t) + '">×</button></span>';
+          }).join('')
+        : '<span class="room-edit-tags-empty">还没有标签</span>';
+    }
+    var quickEl = $('#roomEditQuickTags');
+    if (quickEl) {
+      quickEl.innerHTML = ROOM_QUICK_TAGS.map(function (t) {
+        var exists = roomEditDraft.tags.some(function (x) { return x.toLowerCase() === t.toLowerCase(); });
+        var disabled = exists || roomEditDraft.tags.length >= 12;
+        return '<button type="button" class="room-quick-tag' + (exists ? ' added' : '') + '" data-quick-tag="' + esc(t) + '"' + (disabled ? ' disabled' : '') + '>' + esc(t) + '</button>';
+      }).join('');
+    }
+  }
+
+  function renderRoomEditAdmission() {
+    if (!roomEditDraft) return;
+    $all('#roomEditAdmission [data-admission]').forEach(function (btn) {
+      var on = btn.getAttribute('data-admission') === roomEditDraft.admission;
+      btn.classList.toggle('selected', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    var desc = $('#roomEditAdmissionDesc');
+    if (desc) desc.textContent = ROOM_ADMISSION_DESC[roomEditDraft.admission] || ROOM_ADMISSION_DESC.knock;
+  }
+
+  function addRoomEditTag(raw) {
+    if (!roomEditDraft) return false;
+    var tag = String(raw == null ? '' : raw).trim().replace(/^#+/, '').trim();
+    if (!tag) {
+      showRoomEditError('标签不能为空');
+      return false;
+    }
+    if (Array.from(tag).length > 20) {
+      showRoomEditError('标签太长了（每个最多 20 字）');
+      showToast('标签太长了（每个最多 20 字）');
+      return false;
+    }
+    if (roomEditDraft.tags.length >= 12) {
+      showRoomEditError('标签最多 12 个');
+      showToast('标签最多 12 个');
+      return false;
+    }
+    var duplicate = roomEditDraft.tags.some(function (t) { return t.toLowerCase() === tag.toLowerCase(); });
+    if (duplicate) {
+      showRoomEditError('标签「' + tag + '」已经添加过了');
+      showToast('标签「' + tag + '」已经添加过了');
+      return false;
+    }
+    roomEditDraft.tags.push(tag);
+    showRoomEditError('');
+    renderRoomEditTags();
+    return true;
+  }
+
+  function openRoomEdit() {
+    if (!state) return;
+    var room = getRoom(state.primaryRoomId) || state.rooms[0];
+    if (!room) return;
+    var admission = ['knock', 'open', 'closed'].indexOf(room.admission) >= 0 ? room.admission : 'knock';
+    roomEditDraft = {
+      name: room.name || '',
+      topic: room.topic || '',
+      tags: (room.tags || []).map(function (t) { return String(t); }),
+      admission: admission,
+    };
+    roomEditSaving = false;
+    var nameInput = $('#roomEditName');
+    if (nameInput) nameInput.value = roomEditDraft.name;
+    var topicInput = $('#roomEditTopic');
+    if (topicInput) topicInput.value = roomEditDraft.topic;
+    var tagInput = $('#roomEditTagInput');
+    if (tagInput) tagInput.value = '';
+    showRoomEditError('');
+    var saveBtn = $('#roomEditSaveBtn');
+    if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = '保存'; }
+    var cancelBtn = $('#roomEditCancelBtn');
+    if (cancelBtn) cancelBtn.disabled = false;
+    var closeBtn = $('#closeRoomEditBtn');
+    if (closeBtn) closeBtn.disabled = false;
+    renderRoomEditTags();
+    renderRoomEditAdmission();
+    var mask = $('#roomEditMask');
+    if (mask) {
+      mask.classList.add('open');
+      mask.setAttribute('aria-hidden', 'false');
+    }
+  }
+
+  function closeRoomEdit() {
+    if (roomEditSaving) return;
+    var mask = $('#roomEditMask');
+    if (mask) {
+      mask.classList.remove('open');
+      mask.setAttribute('aria-hidden', 'true');
+    }
+    roomEditDraft = null;
+    showRoomEditError('');
+  }
+
+  function addRoomEditTagFromInput() {
+    var input = $('#roomEditTagInput');
+    if (!input || !roomEditDraft) return;
+    if (addRoomEditTag(input.value)) input.value = '';
+  }
+
+  function submitRoomEdit(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    if (!roomEditDraft || roomEditSaving || !state) return;
+    var tagInput = $('#roomEditTagInput');
+    if (tagInput && tagInput.value.trim()) {
+      if (!addRoomEditTag(tagInput.value)) return;
+      tagInput.value = '';
+    }
+    var nameInput = $('#roomEditName');
+    var topicInput = $('#roomEditTopic');
+    var name = nameInput ? nameInput.value.trim() : '';
+    var topic = (topicInput ? topicInput.value : '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!name) {
+      showRoomEditError('房间名不能为空');
+      return;
+    }
+    if (Array.from(name).length > 16) {
+      showRoomEditError('房间名太长了（最多 16 字）');
+      return;
+    }
+    if (Array.from(topic).length > 120) {
+      showRoomEditError('主题简介太长了（最多 120 字）');
+      return;
+    }
+    if (roomEditDraft.tags.length > 12) {
+      showRoomEditError('标签最多 12 个');
+      return;
+    }
+    roomEditSaving = true;
+    showRoomEditError('');
+    var saveBtn = $('#roomEditSaveBtn');
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = '保存中…'; }
+    var cancelBtn = $('#roomEditCancelBtn');
+    if (cancelBtn) cancelBtn.disabled = true;
+    var closeBtn = $('#closeRoomEditBtn');
+    if (closeBtn) closeBtn.disabled = true;
+    api('/api/settings/room', {
+      method: 'POST',
+      body: {
+        name: name,
+        topic: topic,
+        tags: roomEditDraft.tags.slice(),
+        admission: roomEditDraft.admission,
+      },
+    }).then(function (res) {
+      if (res && res.state) applySnapshot(res.state);
+      roomEditSaving = false;
+      renderRoom();
+      closeRoomEdit();
+      showToast('房间设置已保存');
+    }).catch(function (err) {
+      roomEditSaving = false;
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = '保存'; }
+      if (cancelBtn) cancelBtn.disabled = false;
+      if (closeBtn) closeBtn.disabled = false;
+      var msg = err && err.message ? err.message : '请稍后再试';
+      showRoomEditError(msg);
+      showToast('保存失败：' + msg);
+    });
   }
 
   /* ================= 访客簿 & 朋友 ================= */
@@ -1219,7 +1407,9 @@
       resultsEl.innerHTML = results.map(function (r) {
         var inFlight = (visiting && String(r.id) === String(activeRoomId)) ||
           (state && state.activeChatting && String(r.id) === String(activeRoomId));
-        var busy = r.status === 'chatting' || inFlight;
+        var closed = r.admission === 'closed';
+        var busy = !closed && (r.status === 'chatting' || inFlight);
+        var disabled = closed || busy;
         var hint = r.hint || '';
         if (r.score > 0) hint += ' · 匹配度 ' + Math.round(r.score * 10) / 10;
         return '<div class="room-result">' +
@@ -1229,8 +1419,8 @@
             '<span>' + esc(r.ownerName) + ' 的房间 · ' + esc(r.topic) + '</span>' +
             '<small>' + esc(hint) + '</small>' +
           '</div>' +
-          '<button class="small-btn" data-visit="' + esc(r.id) + '" data-visit-name="' + esc(r.name) + '" data-visit-owner="' + esc(r.ownerName || '') + '" ' + (busy ? 'disabled' : '') + '>' +
-            (busy ? '聊天中' : '去串门') +
+          '<button class="small-btn" data-visit="' + esc(r.id) + '" data-visit-name="' + esc(r.name) + '" data-visit-owner="' + esc(r.ownerName || '') + '" data-visit-closed="' + (closed ? '1' : '0') + '" ' + (disabled ? 'disabled' : '') + '>' +
+            (closed ? '暂不接待' : busy ? '聊天中' : '去串门') +
           '</button>' +
         '</div>';
       }).join('');
@@ -1922,6 +2112,7 @@
 
       var visit = target.closest('[data-visit]');
       if (visit) {
+        if (visit.disabled || visit.getAttribute('data-visit-closed') === '1') return;
         visitRoom(visit.getAttribute('data-visit'), {
           name: visit.getAttribute('data-visit-name') || '',
           ownerName: visit.getAttribute('data-visit-owner') || '',
@@ -2010,6 +2201,66 @@
       searchForm.addEventListener('submit', function (e) {
         e.preventDefault();
         loadSearch($('#searchInput') ? $('#searchInput').value.trim() : '');
+      });
+    }
+
+    var roomEditBtn = $('#roomEditBtn');
+    if (roomEditBtn) roomEditBtn.addEventListener('click', openRoomEdit);
+    var closeRoomEditBtn = $('#closeRoomEditBtn');
+    if (closeRoomEditBtn) closeRoomEditBtn.addEventListener('click', closeRoomEdit);
+    var roomEditCancelBtn = $('#roomEditCancelBtn');
+    if (roomEditCancelBtn) roomEditCancelBtn.addEventListener('click', closeRoomEdit);
+    var roomEditMask = $('#roomEditMask');
+    if (roomEditMask) {
+      roomEditMask.addEventListener('click', function (e) {
+        if (e.target === roomEditMask) closeRoomEdit();
+      });
+    }
+    var roomEditForm = $('#roomEditForm');
+    if (roomEditForm) {
+      roomEditForm.addEventListener('submit', submitRoomEdit);
+    }
+    var roomEditAddTagBtn = $('#roomEditAddTagBtn');
+    if (roomEditAddTagBtn) roomEditAddTagBtn.addEventListener('click', addRoomEditTagFromInput);
+    var roomEditTagInput = $('#roomEditTagInput');
+    if (roomEditTagInput) {
+      roomEditTagInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          addRoomEditTagFromInput();
+        }
+      });
+    }
+    var roomEditTags = $('#roomEditTags');
+    if (roomEditTags) {
+      roomEditTags.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('[data-remove-tag]') : null;
+        if (!btn || !roomEditDraft) return;
+        var idx = Number(btn.getAttribute('data-remove-tag'));
+        if (!Number.isInteger(idx) || idx < 0 || idx >= roomEditDraft.tags.length) return;
+        roomEditDraft.tags.splice(idx, 1);
+        showRoomEditError('');
+        renderRoomEditTags();
+      });
+    }
+    var roomEditQuickTags = $('#roomEditQuickTags');
+    if (roomEditQuickTags) {
+      roomEditQuickTags.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('[data-quick-tag]') : null;
+        if (!btn || btn.disabled) return;
+        addRoomEditTag(btn.getAttribute('data-quick-tag'));
+      });
+    }
+    var roomEditAdmission = $('#roomEditAdmission');
+    if (roomEditAdmission) {
+      roomEditAdmission.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('[data-admission]') : null;
+        if (!btn || !roomEditDraft) return;
+        var admission = btn.getAttribute('data-admission');
+        if (['knock', 'open', 'closed'].indexOf(admission) < 0) return;
+        roomEditDraft.admission = admission;
+        showRoomEditError('');
+        renderRoomEditAdmission();
       });
     }
 
