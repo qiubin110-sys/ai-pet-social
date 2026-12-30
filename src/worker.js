@@ -15,7 +15,7 @@ import {
 } from './core/auth.js';
 import { searchDirectory, extractHostRoom, parseStateRecord } from './core/room-directory.js';
 import { newId } from './core/ids.js';
-import { listPublicVisits, publicVisit, writeVisitReceipts } from './core/visit-receipts.js';
+import { listPublicVisits, publicVisit, stateWithVisits, writeVisitReceipts } from './core/visit-receipts.js';
 import {
   buildDailyCandidates,
   buildHomeDaily,
@@ -389,11 +389,12 @@ export default {
         const user = await userStore.createUser({ username, passwordHash });
         const token = await startSession(user);
         const { app } = createRuntimeApp(env, null);
+        const state = await stateWithVisits(app.snapshot(), userStore, user.id);
         return jsonResponse(
           {
             ok: true,
             user: { id: user.id, username: user.username },
-            state: app.snapshot(),
+            state,
             runtime: 'worker',
           },
           200,
@@ -419,11 +420,12 @@ export default {
         const token = await startSession(user);
         const initialState = await userStore.loadUserState(user.id);
         const { app } = createRuntimeApp(env, initialState);
+        const state = await stateWithVisits(app.snapshot(), userStore, user.id);
         return jsonResponse(
           {
             ok: true,
             user: { id: user.id, username: user.username },
-            state: app.snapshot(),
+            state,
             runtime: 'worker',
           },
           200,
@@ -469,9 +471,8 @@ export default {
       if (pathname === '/api/state' && method === 'GET') {
         const initialState = await userStore.loadUserState(userId);
         const { app } = createRuntimeApp(env, initialState);
-        const snap = app.snapshot();
-        const visits = await listPublicVisits(userStore, userId, 20);
-        return jsonResponse({ ...snap, visits });
+        const state = await stateWithVisits(app.snapshot(), userStore, userId);
+        return jsonResponse(state);
       }
 
       if (pathname === '/api/settings/preferences' && method === 'POST') {
@@ -483,8 +484,9 @@ export default {
         try {
           const initialState = await userStore.loadUserState(userId);
           const { app } = createRuntimeApp(env, initialState);
-          const state = app.updateSettings(body);
+          const snapshot = app.updateSettings(body);
           await userStore.saveUserState(userId, app.serialize());
+          const state = await stateWithVisits(snapshot, userStore, userId);
           return jsonResponse({ ok: true, state });
         } finally {
           await userStore.releaseLock(userId).catch(() => {});
@@ -518,8 +520,9 @@ export default {
         try {
           const initialState = await userStore.loadUserState(userId);
           const { app } = createRuntimeApp(env, initialState);
-          const state = app.completeOnboarding(body);
+          const snapshot = app.completeOnboarding(body);
           await userStore.saveUserState(userId, app.serialize());
+          const state = await stateWithVisits(snapshot, userStore, userId);
           return jsonResponse({ ok: true, state });
         } finally {
           await userStore.releaseLock(userId).catch(() => {});
@@ -535,8 +538,9 @@ export default {
         try {
           const initialState = await userStore.loadUserState(userId);
           const { app } = createRuntimeApp(env, initialState);
-          const state = app.updatePetProfile(body);
+          const snapshot = app.updatePetProfile(body);
           await userStore.saveUserState(userId, app.serialize());
+          const state = await stateWithVisits(snapshot, userStore, userId);
           return jsonResponse({ ok: true, state });
         } finally {
           await userStore.releaseLock(userId).catch(() => {});

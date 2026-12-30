@@ -242,6 +242,8 @@
   function maybeTriggerDaily() {
     if (dailyTriggered || !state || !state.onboarded || !currentUser) return;
     dailyTriggered = true;
+    // 后端 state.daily 只会返回当天动态：已有则今天已经出过门，直接跳过请求，避免闪“出门中”和抢用户锁
+    if (state.daily) return;
     dailyBusy = true;
     renderHome();
     api('/api/pet/daily', { method: 'POST', body: {} })
@@ -309,6 +311,11 @@
   }
 
   function applySnapshot(data) {
+    if (!data) return;
+    // 兜底：新数据没带 visits 时保留当前已有回执，避免登录/设置页局部刷新把访客簿和朋友页清空
+    if (!Object.prototype.hasOwnProperty.call(data, 'visits') && state && Array.isArray(state.visits)) {
+      data = Object.assign({}, data, { visits: state.visits });
+    }
     state = data;
     activeRoomId = state.activeRoomId || state.primaryRoomId;
     var maxSeq = 0;

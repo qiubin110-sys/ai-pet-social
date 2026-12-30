@@ -200,3 +200,9 @@ export async function listPublicVisits(userStore, viewerUserId, limit = VISIT_ST
     return [];
   }
 }
+
+/** 统一的「当前用户 state + 最近 20 条回执」响应包装，登录/设置/状态接口共用 */
+export async function stateWithVisits(snapshot, userStore, userId, limit = VISIT_STATE_LIMIT) {
+  const visits = await listPublicVisits(userStore, userId, limit);
+  return { ...snapshot, visits };
+}

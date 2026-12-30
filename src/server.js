@@ -8,7 +8,7 @@ import { JsonUserStore } from './store/user-store.js';
 import { createProvider } from './llm/provider.js';
 import { searchDirectory, extractHostRoom, parseStateRecord } from './core/room-directory.js';
 import { newId } from './core/ids.js';
-import { listPublicVisits, publicVisit, writeVisitReceipts } from './core/visit-receipts.js';
+import { listPublicVisits, publicVisit, stateWithVisits, writeVisitReceipts } from './core/visit-receipts.js';
 import {
   buildDailyCandidates,
   buildHomeDaily,
@@ -384,10 +384,11 @@ export function createServer({
         await userStore.claimLegacyState(user.id);
         await startSession(req, res, user);
         const app = await getUserApp(user.id);
+        const state = await stateWithVisits(app.snapshot(), userStore, user.id);
         return json(res, 200, {
           ok: true,
           user: { id: user.id, username: user.username },
-          state: app.snapshot(),
+          state,
         });
       }
 
@@ -408,10 +409,11 @@ export function createServer({
         await userStore.touchLogin(user.id);
         await startSession(req, res, user);
         const app = await getUserApp(user.id);
+        const state = await stateWithVisits(app.snapshot(), userStore, user.id);
         return json(res, 200, {
           ok: true,
           user: { id: user.id, username: user.username },
-          state: app.snapshot(),
+          state,
         });
       }
 
@@ -453,16 +455,16 @@ export function createServer({
         }
 
         if (pathname === '/api/state' && req.method === 'GET') {
-          const snap = app.snapshot();
-          const visits = await listPublicVisits(userStore, auth.user.id, 20);
-          return json(res, 200, { ...snap, visits });
+          const state = await stateWithVisits(app.snapshot(), userStore, auth.user.id);
+          return json(res, 200, state);
         }
 
         if (pathname === '/api/settings/preferences' && req.method === 'POST') {
           await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
           const body = await readJson(req, 16 * 1024);
-          const state = app.updateSettings(body);
+          const snapshot = app.updateSettings(body);
           app.flush();
+          const state = await stateWithVisits(snapshot, userStore, auth.user.id);
           return json(res, 200, { ok: true, state });
         }
 
@@ -488,16 +490,18 @@ export function createServer({
         if (pathname === '/api/onboarding' && req.method === 'POST') {
           await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
           const body = await readJson(req, 16 * 1024);
-          const state = app.completeOnboarding(body);
+          const snapshot = app.completeOnboarding(body);
           app.flush();
+          const state = await stateWithVisits(snapshot, userStore, auth.user.id);
           return json(res, 200, { ok: true, state });
         }
 
         if (pathname === '/api/settings/pet' && req.method === 'POST') {
           await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
           const body = await readJson(req, 16 * 1024);
-          const state = app.updatePetProfile(body);
+          const snapshot = app.updatePetProfile(body);
           app.flush();
+          const state = await stateWithVisits(snapshot, userStore, auth.user.id);
           return json(res, 200, { ok: true, state });
         }
 

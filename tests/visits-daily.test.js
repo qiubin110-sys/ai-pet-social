@@ -480,3 +480,83 @@ test('体验修复关键逻辑：无会话召回/收尾被拒绝；前端关键�
   assert.ok(css.includes('.tab .dot[hidden]'));
   assert.ok(css.includes('@media (max-height: 920px)'));
 });
+
+test('回执状态收口：登录/设置接口 state 均带 visits，前端 applySnapshot 兜底且已有今日动态不重复请求', async () => {
+  const srv = await startTestServer({ maxTurns: 2 });
+  try {
+    const host = await registerOnboard(srv.base, 'alice', { petName: '测试豆', theme: 'cloud', roomName: '测试豆的云朵客厅' });
+    const guest = await registerOnboard(srv.base, 'bobby', { petName: '汤圆', theme: 'study', roomName: '汤圆的书房' });
+    await api(srv.base, '/api/chat', { method: 'POST', cookie: guest.cookie, body: { text: '只想告诉主人的秘密：XYZQWE' } });
+    const roomId = `ext:${host.userId}:${host.state.primaryRoomId}`;
+    const visit = await api(srv.base, `/api/rooms/${encodeURIComponent(roomId)}/visit`, {
+      method: 'POST',
+      cookie: guest.cookie,
+      body: {},
+    });
+    assert.equal(visit.res.status, 200);
+    const hostVisits = await waitFor(async () => {
+      const st = await api(srv.base, '/api/state', { cookie: host.cookie });
+      const list = (st.data.visits || []).filter((v) => v.role === 'host');
+      return list.length ? list : null;
+    });
+    const receiptId = hostVisits[0].id;
+
+    // /api/auth/login 返回的 state 带 visits（当前用户最近 20 条、隐私字段不变）
+    const loginHost = await api(srv.base, '/api/auth/login', {
+      method: 'POST',
+      body: { username: 'alice', password: 'secret123' },
+    });
+    assert.equal(loginHost.res.status, 200);
+    assert.ok(Array.isArray(loginHost.data.state.visits));
+    assert.ok(loginHost.data.state.visits.length <= 20);
+    assert.ok(loginHost.data.state.visits.some((v) => v.id === receiptId && v.role === 'host'));
+    assert.ok(!JSON.stringify(loginHost.data.state.visits).includes('XYZQWE'));
+    assert.ok(!JSON.stringify(loginHost.data.state.visits).includes('transcript'));
+
+    const loginGuest = await api(srv.base, '/api/auth/login', {
+      method: 'POST',
+      body: { username: 'bobby', password: 'secret123' },
+    });
+    assert.equal(loginGuest.res.status, 200);
+    assert.ok(loginGuest.data.state.visits.some((v) => v.role === 'visitor' && v.roomName === '测试豆的云朵客厅'));
+
+    // /api/settings/pet 与 /api/settings/preferences 返回的 state 同样带 visits
+    const pet = await api(srv.base, '/api/settings/pet', {
+      method: 'POST',
+      cookie: host.cookie,
+      body: { name: '测试豆二号', avatar: '🐱' },
+    });
+    assert.equal(pet.res.status, 200);
+    assert.ok(pet.data.state.visits.some((v) => v.id === receiptId));
+    const pref = await api(srv.base, '/api/settings/preferences', {
+      method: 'POST',
+      cookie: host.cookie,
+      body: { autoVisit: false },
+    });
+    assert.equal(pref.res.status, 200);
+    assert.equal(pref.data.state.settings.autoVisit, false);
+    assert.ok(pref.data.state.visits.some((v) => v.id === receiptId));
+    // /api/state 保持一致
+    const st = await api(srv.base, '/api/state', { cookie: host.cookie });
+    assert.ok(st.data.visits.some((v) => v.id === receiptId));
+  } finally {
+    await srv.close();
+  }
+
+  const root = process.cwd();
+  const appJs = fs.readFileSync(path.join(root, 'src/web/app.js'), 'utf8');
+  const serverSrc = fs.readFileSync(path.join(root, 'src/server.js'), 'utf8');
+  const workerSrc = fs.readFileSync(path.join(root, 'src/worker.js'), 'utf8');
+  // 前端 applySnapshot：新数据没带 visits 时保留当前已有 visits
+  assert.match(
+    appJs,
+    /function applySnapshot\(data\) \{[\s\S]*hasOwnProperty\.call\(data, 'visits'\)[\s\S]*Object\.assign\(\{\}, data, \{ visits: state\.visits \}\)/,
+  );
+  // maybeTriggerDaily：state.daily 已存在时直接跳过 POST
+  assert.match(appJs, /function maybeTriggerDaily\(\) \{[\s\S]*if \(state\.daily\) return;[\s\S]*api\('\/api\/pet\/daily'/);
+  // Worker 与 Node 登录/设置/状态接口统一用 stateWithVisits 包装
+  assert.ok(serverSrc.includes('stateWithVisits(app.snapshot(), userStore, user.id)'));
+  assert.ok(serverSrc.includes('stateWithVisits(snapshot, userStore, auth.user.id)'));
+  assert.ok(workerSrc.includes('stateWithVisits(app.snapshot(), userStore, user.id)'));
+  assert.ok(workerSrc.includes('stateWithVisits(snapshot, userStore, userId)'));
+});
