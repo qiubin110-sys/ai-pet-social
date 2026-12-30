@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/app.js';
 import { createServer } from '../src/server.js';
-import { buildRoomSummaryMessages, buildRoomTurnMessages } from '../src/llm/provider.js';
+import { buildOwnerChatMessages, buildRoomSummaryMessages, buildRoomTurnMessages } from '../src/llm/provider.js';
 import { collectOwnerReminders, isVisitReminder } from '../src/core/memory.js';
 import {
   DEFAULT_RATE_LIMITS,
@@ -184,6 +184,12 @@ test('“下次串门帮我问天气和年龄”不被技能截胡：正常走�
     1,
   );
   assert.equal(collectOwnerReminders(agent).filter((r) => r.text === reminder).length, 1);
+
+  // 主人对话的系统提示：交代串门嘱托时要求先答应记下，不推说自己去不了；普通消息不加这段
+  const reminderMsgs = buildOwnerChatMessages({ agent, text: reminder, history: [], memories: [] });
+  assert.match(reminderMsgs[0].content, /记在小本本上/);
+  const plainMsgs = buildOwnerChatMessages({ agent, text: '今天成都天气怎么样？', history: [], memories: [] });
+  assert.doesNotMatch(plainMsgs[0].content, /主人这句话是在交代/);
 
   // 单纯的查天气仍然走原技能逻辑：先自动学，再直接使用
   const weather = await app.chat('今天成都天气怎么样？');
