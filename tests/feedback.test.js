@@ -117,6 +117,8 @@ test('聊天反馈意图：明确说 App 问题/建议才触发，普通生活�
     ['设置页点不了', 'bug'],
     ['我提个建议，能不能加个夜间模式', 'suggestion'],
     ['希望增加深色模式', 'suggestion'],
+    ['我发现一个bug，设置页按钮点不了', 'bug'],
+    ['我要报一个bug，它闪退了', 'bug'],
   ];
   for (const [text, type] of triggered) {
     const intent = detectFeedbackIntent(text);
@@ -125,7 +127,10 @@ test('聊天反馈意图：明确说 App 问题/建议才触发，普通生活�
     assert.equal(intent.type, type);
     assert.equal(intent.content, text, '反馈草稿只保存当前这句原文');
   }
-  const vague = ['提交bug', '提交 bug', '我要提交bug', '我想反馈', '报个bug'];
+  const vague = [
+    '提交bug', '提交 bug', '我要提交bug', '我想反馈', '报个bug',
+    '提交一个bug', '提交一个 bug', '我要报一个bug', '我发现一个bug', '我发现了一个bug', '我遇到一个bug',
+  ];
   for (const text of vague) {
     const intent = detectFeedbackIntent(text);
     assert.ok(intent, `空泛反馈请求应识别为追问：${text}`);
@@ -179,7 +184,7 @@ test('聊天反馈意图：明确说 App 问题/建议才触发，普通生活�
   assert.match(issue.reply, /我记下来了.*反馈给开发者/);
   assert.equal(Object.prototype.hasOwnProperty.call(issue, 'feedbackPrompt'), false, '不再返回待确认草稿');
 
-  const ask = await app.chat('提交bug', { onFeedback: async (d) => { drafts.push(d); return { ok: true }; } });
+  const ask = await app.chat('我发现一个bug', { onFeedback: async (d) => { drafts.push(d); return { ok: true }; } });
   assert.equal(ask.reply, FEEDBACK_ASK_DETAIL_REPLY, '空泛请求只追问具体问题');
   assert.equal(drafts.length, 1, '空泛请求不保存空反馈');
   assert.equal(Object.prototype.hasOwnProperty.call(ask, 'feedbackPrompt'), false);
@@ -362,7 +367,7 @@ test('聊天自动记录反馈：明确问题写入并回复已记下，普通�
     assert.equal(historyChat.data.reply, '好的呀');
     assert.equal((await api(srv.base, '/api/feedback', { cookie: user.cookie })).data.feedback.length, 1, '普通聊天不写反馈');
 
-    for (const vague of ['提交bug', '提交 bug', '我要提交bug', '我想反馈', '报个bug']) {
+    for (const vague of ['提交bug', '提交 bug', '我要提交bug', '我想反馈', '报个bug', '提交一个bug', '我要报一个bug', '我发现一个bug']) {
       const ask = await api(srv.base, '/api/chat', {
         method: 'POST',
         cookie: user.cookie,
@@ -377,7 +382,7 @@ test('聊天自动记录反馈：明确问题写入并回复已记下，普通�
     const followUp = await api(srv.base, '/api/chat', {
       method: 'POST',
       cookie: user.cookie,
-      body: { text: '设置页的按钮点不了' },
+      body: { text: '我发现一个bug，设置页按钮点不了' },
     });
     assert.equal(followUp.res.status, 200);
     assert.match(followUp.data.reply, /我记下来了/);
@@ -385,7 +390,7 @@ test('聊天自动记录反馈：明确问题写入并回复已记下，普通�
     const afterFollowUp = await api(srv.base, '/api/feedback', { cookie: user.cookie });
     assert.equal(afterFollowUp.data.feedback.length, 2, '下一句具体描述才自动写入');
     const second = afterFollowUp.data.feedback.find((x) => x.id !== saved.id);
-    assert.equal(second.content, '设置页的按钮点不了');
+    assert.equal(second.content, '我发现一个bug，设置页按钮点不了');
     assert.equal(second.type, 'bug');
     assert.equal(second.page, 'unknown', '未传上下文时服务端补默认页面');
     assert.ok(second.appVersion, '未传版本时服务端补默认版本');

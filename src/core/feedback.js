@@ -136,7 +136,8 @@ const SUGGESTION_PHRASE_RE = /(?:提|给)(?:个|一个|点)?建议|功能建议|
 
 const SUGGESTION_CHANGE_RE = /(?:建议|希望|能不能|可不可以|能否|要是能|如果能|如果可以|可以不可以)[^]{0,24}?(?:加|增加|添加|新增|支持|做个|出个|改一下|改个|优化|加上|放个|提供)/;
 
-const VAGUE_FEEDBACK_RE = /^(?:我)?(?:想|要|想要|准备|来)?(?:提交|反馈|报|提|上报)(?:一下|一个|个|条|一条|点)?(?:bug|问题|反馈|建议|意见)?(?:给你|给开发者|给官方)?(?:一下)?(?:呀|啊|吧|哦)?$/;
+// 只表示「想反馈/发现了一个 bug」但还没说出具体问题的整句（必须整句匹配，带具体描述时不命中）
+const VAGUE_FEEDBACK_RE = /^(?:我)?(?:(?:想|要|想要|准备|来)?(?:提交|反馈|报|提|上报|反映|报告)(?:了)?(?:一下|一个|个|条|一条|点)?(?:bug|问题|反馈|建议|意见|故障|错误)?(?:给你|给开发者|给官方)?(?:一下)?(?:呀|啊|吧|哦|了|啦)?|(?:刚刚?|刚才|今天|好像|似乎|不小心)?(?:发现|遇到|碰到|看到)(?:了)?(?:一下|一个|个|条|一条|点)?(?:bug|问题|故障|错误)(?:了|啦|呀|啊|吧|哦)?)$/;
 
 const COMPLAINT_RE = /(?:吐槽|太坑|坑人|烦死|气死|受不了)/;
 
@@ -182,6 +183,17 @@ export function detectFeedbackIntent(text) {
   if (!normalized) return null;
   const anchored = APP_ANCHOR_RE.test(normalized) || UI_OBJECT_RE.test(normalized);
 
+  // 「提交一个bug」「我要报一个bug」「我发现一个bug」等整句只表达反馈意愿、没有具体问题描述：
+  // 必须先于故障词判定，识别为追问详情，不保存空泛反馈；带具体描述的句子不会整句命中。
+  if (looksLikeVagueFeedbackRequest(clean)) {
+    return {
+      kind: 'ask_detail',
+      type: null,
+      content: clean,
+      summary: feedbackSummary(clean, 48),
+    };
+  }
+
   let type = null;
   if (looksLikeFeedbackSuggestion(clean)) {
     type = 'suggestion';
@@ -194,15 +206,6 @@ export function detectFeedbackIntent(text) {
     return {
       kind: 'feedback',
       type,
-      content: clean,
-      summary: feedbackSummary(clean, 48),
-    };
-  }
-  // 「提交 bug」「我想反馈」等只说想反馈、没有具体问题：只追问，不保存空泛反馈
-  if (looksLikeVagueFeedbackRequest(clean)) {
-    return {
-      kind: 'ask_detail',
-      type: null,
       content: clean,
       summary: feedbackSummary(clean, 48),
     };
