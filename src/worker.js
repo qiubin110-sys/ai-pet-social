@@ -493,6 +493,24 @@ export default {
         }
       }
 
+      if (pathname === '/api/settings/room' && method === 'POST') {
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        if (!(await userStore.acquireLock(userId, 60000))) {
+          return jsonResponse({ error: '宠物正在忙，等它忙完再试' }, 409);
+        }
+        try {
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          const snapshot = app.updateRoomSettings(body);
+          await userStore.saveUserState(userId, app.serialize());
+          const state = await stateWithVisits(snapshot, userStore, userId);
+          return jsonResponse({ ok: true, state });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
       const visitReadMatch = pathname.match(/^\/api\/visits\/([^/]+)\/read$/);
       if (visitReadMatch && method === 'POST') {
         const visitId = visitReadMatch[1];

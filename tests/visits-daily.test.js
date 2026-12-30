@@ -560,3 +560,172 @@ test('回执状态收口：登录/设置接口 state 均带 visits，前端 appl
   assert.ok(workerSrc.includes('stateWithVisits(app.snapshot(), userStore, user.id)'));
   assert.ok(workerSrc.includes('stateWithVisits(snapshot, userStore, userId)'));
 });
+test('房间可见性开关：公开→私密搜索消失、每日候选排除、直接串门拒绝、回执/自己串门不受影响、恢复公开可搜索', async () => {
+  const srv = await startTestServer({ maxTurns: 2 });
+  try {
+    const alice = await registerOnboard(srv.base, 'alice', { petName: '测试豆', theme: 'cloud', roomName: '测试豆的云朵客厅' });
+    const bobby = await registerOnboard(srv.base, 'bobby', { petName: '汤圆', theme: 'study', roomName: '汤圆的书房' });
+    const aliceRoomId = `ext:${alice.userId}:${alice.state.primaryRoomId}`;
+    const bobbyRoomId = `ext:${bobby.userId}:${bobby.state.primaryRoomId}`;
+
+    // 公开默认：bobby 串门成功并留下回执，同时本地缓存了 alice 的远端房间
+    const visit1 = await api(srv.base, `/api/rooms/${encodeURIComponent(aliceRoomId)}/visit`, {
+      method: 'POST', cookie: bobby.cookie, body: {},
+    });
+    assert.equal(visit1.res.status, 200, JSON.stringify(visit1.data));
+    const hostVisits1 = await waitFor(async () => {
+      const st = await api(srv.base, '/api/state', { cookie: alice.cookie });
+      const list = (st.data.visits || []).filter((v) => v.role === 'host');
+      return list.length ? list : null;
+    });
+    const hostReceiptId = hostVisits1[0].id;
+    const guestVisits1 = await waitFor(async () => {
+      const st = await api(srv.base, '/api/state', { cookie: bobby.cookie });
+      const list = (st.data.visits || []).filter((v) => v.role === 'visitor');
+      return list.length ? list : null;
+    });
+    const guestReceiptId = guestVisits1[0].id;
+    const cached = await api(srv.base, '/api/state', { cookie: bobby.cookie });
+    assert.ok((cached.data.rooms || []).some((r) => r.id === aliceRoomId), '访客本地应已缓存远端房间');
+
+    const searchBefore = await api(srv.base, '/api/rooms/search?q=', { cookie: bobby.cookie });
+    assert.ok(searchBefore.data.results.some((r) => r.id === aliceRoomId));
+
+    // 关闭公开：接口返回完整 state（继续带 visits，访客簿/朋友页不丢）
+    const toPrivate = await api(srv.base, '/api/settings/room', {
+      method: 'POST', cookie: alice.cookie, body: { visibility: 'private' },
+    });
+    assert.equal(toPrivate.res.status, 200, JSON.stringify(toPrivate.data));
+    const alicePrimary = toPrivate.data.state.rooms.find((r) => r.id === toPrivate.data.state.primaryRoomId);
+    assert.equal(alicePrimary.visibility, 'private');
+    assert.ok(toPrivate.data.state.visits.some((v) => v.id === hostReceiptId), '切私密后 state 仍应带访客簿回执');
+
+    // 搜索结果消失（空查询与关键词都不出现）
+    const searchAfterEmpty = await api(srv.base, '/api/rooms/search?q=', { cookie: bobby.cookie });
+    assert.ok(!searchAfterEmpty.data.results.some((r) => r.id === aliceRoomId));
+    const searchAfterKw = await api(srv.base, '/api/rooms/search?q=' + encodeURIComponent('云朵'), { cookie: bobby.cookie });
+    assert.ok(!searchAfterKw.data.results.some((r) => r.id === aliceRoomId));
+
+    // 知道房间 ID / 缓存了远端房间也不能再发起新的串门，返回 404/403 而非 500
+    const denied = await api(srv.base, `/api/rooms/${encodeURIComponent(aliceRoomId)}/visit`, {
+      method: 'POST', cookie: bobby.cookie, body: {},
+    });
+    assert.ok([403, 404].includes(denied.res.status), `期望 403/404，实际 ${denied.res.status}: ${JSON.stringify(denied.data)}`);
+    assert.ok(denied.data.error);
+
+    // 每日动态自动串门候选排除私密房间：bobby 唯一可去的 alice 已私密 → 今天在家且不调模型
+    const turnsBeforeDaily = srv.calls.roomTurn;
+    const daily = await api(srv.base, '/api/pet/daily', { method: 'POST', cookie: bobby.cookie, body: {} });
+    assert.equal(daily.res.status, 200, JSON.stringify(daily.data));
+    assert.equal(daily.data.daily.status, 'home');
+    assert.equal(daily.data.skipped, 'home');
+    assert.equal(srv.calls.roomTurn, turnsBeforeDaily);
+
+    // 已有回执和历史摘要不丢：房主访客簿与访客视角都还在
+    const aliceAfter = await api(srv.base, '/api/state', { cookie: alice.cookie });
+    assert.ok(aliceAfter.data.visits.some((v) => v.id === hostReceiptId && v.role === 'host'));
+    const bobbyAfter = await api(srv.base, '/api/state', { cookie: bobby.cookie });
+    assert.ok(bobbyAfter.data.visits.some((v) => v.id === guestReceiptId && v.role === 'visitor'));
+
+    // 自己的房间私密不影响房主自己去别人家串门
+    const ownVisit = await api(srv.base, `/api/rooms/${encodeURIComponent(bobbyRoomId)}/visit`, {
+      method: 'POST', cookie: alice.cookie, body: {},
+    });
+    assert.equal(ownVisit.res.status, 200, JSON.stringify(ownVisit.data));
+    await waitFor(async () => {
+      const st = await api(srv.base, '/api/state', { cookie: bobby.cookie });
+      return (st.data.visits || []).some((v) => v.role === 'host' && v.friendName === '测试豆');
+    });
+
+    // 再次打开恢复公开：可被搜索、可再次直接串门，state 仍带 visits
+    const toPublic = await api(srv.base, '/api/settings/room', {
+      method: 'POST', cookie: alice.cookie, body: { visibility: 'public' },
+    });
+    assert.equal(toPublic.res.status, 200, JSON.stringify(toPublic.data));
+    assert.equal(toPublic.data.state.rooms.find((r) => r.id === toPublic.data.state.primaryRoomId).visibility, 'public');
+    assert.ok(toPublic.data.state.visits.some((v) => v.id === hostReceiptId));
+    const searchRestored = await api(srv.base, '/api/rooms/search?q=', { cookie: bobby.cookie });
+    assert.ok(searchRestored.data.results.some((r) => r.id === aliceRoomId));
+    await waitFor(async () => {
+      const st = await api(srv.base, '/api/state', { cookie: bobby.cookie });
+      return st.data.activeChatting ? null : true;
+    });
+    const visitAgain = await api(srv.base, `/api/rooms/${encodeURIComponent(aliceRoomId)}/visit`, {
+      method: 'POST', cookie: bobby.cookie, body: {},
+    });
+    assert.equal(visitAgain.res.status, 200, JSON.stringify(visitAgain.data));
+    await waitFor(async () => {
+      const st = await api(srv.base, '/api/state', { cookie: alice.cookie });
+      return (st.data.visits || []).filter((v) => v.role === 'host').length >= 2;
+    });
+
+    // 参数校验：非法 visibility 返回 400，不影响当前公开状态
+    const bad = await api(srv.base, '/api/settings/room', {
+      method: 'POST', cookie: alice.cookie, body: { visibility: 'secret' },
+    });
+    assert.equal(bad.res.status, 400);
+
+    // 纯规则侧补充：私密状态不会进入每日候选
+    const serializedPrivate = JSON.parse(fs.readFileSync(path.join(srv.dir, 'users', `${alice.userId}.json`), 'utf8'));
+    serializedPrivate.rooms[0].visibility = 'private';
+    assert.equal(buildDailyCandidates([{ userId: alice.userId, state: serializedPrivate }], { excludeUserId: 'other' }).length, 0);
+  } finally {
+    await srv.close();
+  }
+
+  const root = process.cwd();
+  const appJs = fs.readFileSync(path.join(root, 'src/web/app.js'), 'utf8');
+  const html = fs.readFileSync(path.join(root, 'src/web/index.html'), 'utf8');
+  const serverSrc = fs.readFileSync(path.join(root, 'src/server.js'), 'utf8');
+  const workerSrc = fs.readFileSync(path.join(root, 'src/worker.js'), 'utf8');
+  // 前端：#roomVisibility 为 role="switch" 可点击开关，调用新接口并处理禁用/回滚/toast
+  assert.ok(html.includes('id="roomVisibility" role="switch"'));
+  assert.ok(appJs.includes('/api/settings/room'));
+  assert.ok(appJs.includes("roomVisibilityToggle.disabled = true"));
+  assert.ok(appJs.includes("cur.visibility = prevVisibility"));
+  assert.ok(appJs.includes('已设为私密 · 仅自己可见'));
+  assert.ok(appJs.includes('已恢复公开 · 可被搜索'));
+  // Node 与 Worker 均提供接口、使用 stateWithVisits、加用户锁
+  assert.ok(serverSrc.includes("pathname === '/api/settings/room'"));
+  assert.ok(serverSrc.includes('withUserLock(auth.user.id'));
+  assert.ok(workerSrc.includes("pathname === '/api/settings/room'"));
+  assert.ok(workerSrc.includes('app.updateRoomSettings(body)'));
+});
+
+test('房间设为私密后，已经在进行的串门可以正常结束并写回执', async () => {
+  const srv = await startTestServer({ turnDelayMs: 180, maxTurns: 4 });
+  try {
+    const alice = await registerOnboard(srv.base, 'alice', { petName: '测试豆', theme: 'cloud', roomName: '测试豆的云朵客厅' });
+    const bobby = await registerOnboard(srv.base, 'bobby', { petName: '汤圆', theme: 'study', roomName: '汤圆的书房' });
+    const aliceRoomId = `ext:${alice.userId}:${alice.state.primaryRoomId}`;
+    const visit = await api(srv.base, `/api/rooms/${encodeURIComponent(aliceRoomId)}/visit`, {
+      method: 'POST', cookie: bobby.cookie, body: {},
+    });
+    assert.equal(visit.res.status, 200, JSON.stringify(visit.data));
+    await waitFor(async () => {
+      const st = await api(srv.base, '/api/state', { cookie: bobby.cookie });
+      return st.data.activeChatting ? true : null;
+    }, { timeoutMs: 2000, intervalMs: 15 });
+
+    // 聊天进行中房主把房间设为私密
+    const priv = await api(srv.base, '/api/settings/room', {
+      method: 'POST', cookie: alice.cookie, body: { visibility: 'private' },
+    });
+    assert.equal(priv.res.status, 200, JSON.stringify(priv.data));
+    assert.equal(priv.data.state.rooms.find((r) => r.id === priv.data.state.primaryRoomId).visibility, 'private');
+
+    // 进行中的串门不被中途踢出，正常结束并写入房主访客簿
+    const hostVisits = await waitFor(async () => {
+      const st = await api(srv.base, '/api/state', { cookie: alice.cookie });
+      const list = (st.data.visits || []).filter((v) => v.role === 'host' && v.friendName === '汤圆');
+      return list.length ? list : null;
+    }, { timeoutMs: 6000 });
+    assert.ok(hostVisits[0].summary.headline);
+    await waitFor(async () => {
+      const st = await api(srv.base, '/api/state', { cookie: bobby.cookie });
+      return st.data.activeChatting ? null : true;
+    }, { timeoutMs: 3000 });
+  } finally {
+    await srv.close();
+  }
+});

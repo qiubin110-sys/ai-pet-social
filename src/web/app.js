@@ -690,7 +690,14 @@
     var room = getRoom(state.primaryRoomId) || state.rooms[0];
     if (!room) return;
     $('#roomName').textContent = room.name;
-    $('#roomVisibility').textContent = room.visibility === 'public' ? '公开 · 可被搜索' : '私密 · 仅自己可见';
+    var visibilityToggle = $('#roomVisibility');
+    var roomIsPublic = room.visibility !== 'private';
+    if (visibilityToggle) {
+      visibilityToggle.textContent = roomIsPublic ? '公开 · 可被搜索' : '私密 · 仅自己可见';
+      visibilityToggle.setAttribute('aria-checked', roomIsPublic ? 'true' : 'false');
+      visibilityToggle.classList.toggle('on', roomIsPublic);
+      visibilityToggle.title = roomIsPublic ? '点击设为私密 · 仅自己可见' : '点击恢复公开 · 可被搜索';
+    }
     $('#roomTags').innerHTML = (room.tags || []).map(function (t) {
       return '<span class="room-tag">#' + esc(t) + '</span>';
     }).join('');
@@ -2029,6 +2036,38 @@
           })
           .catch(function (err) { showToast('保存失败：' + err.message); })
           .finally(function () { autoVisitToggle.disabled = false; });
+      });
+    }
+
+    var roomVisibilityToggle = $('#roomVisibility');
+    if (roomVisibilityToggle) {
+      roomVisibilityToggle.addEventListener('click', function () {
+        if (!state || roomVisibilityToggle.disabled) return;
+        var room = getRoom(state.primaryRoomId) || state.rooms[0];
+        if (!room) return;
+        var prevVisibility = room.visibility === 'private' ? 'private' : 'public';
+        var nextVisibility = prevVisibility === 'public' ? 'private' : 'public';
+        room.visibility = nextVisibility;
+        renderRoom();
+        roomVisibilityToggle.disabled = true;
+        api('/api/settings/room', { method: 'POST', body: { visibility: nextVisibility } })
+          .then(function (res) {
+            if (res && res.state) applySnapshot(res.state);
+            else {
+              var currentRoom = getRoom(state.primaryRoomId) || state.rooms[0];
+              if (currentRoom) currentRoom.visibility = nextVisibility;
+              renderRoom();
+            }
+            showToast(nextVisibility === 'public' ? '已恢复公开 · 可被搜索' : '已设为私密 · 仅自己可见');
+          })
+          .catch(function (err) {
+            // 失败回滚本地乐观状态并提示
+            var cur = state ? (getRoom(state.primaryRoomId) || state.rooms[0]) : null;
+            if (cur) cur.visibility = prevVisibility;
+            renderRoom();
+            showToast('保存失败：' + (err && err.message ? err.message : '请稍后再试'));
+          })
+          .finally(function () { roomVisibilityToggle.disabled = false; });
       });
     }
 

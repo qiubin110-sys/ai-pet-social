@@ -343,6 +343,25 @@ export function createApp(options = {}) {
     return snapshot();
   }
 
+  /** 我的房间设置：复用主房间 visibility 字段（public / private），默认公开 */
+  function updateRoomSettings(input = {}) {
+    input = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+    if (input.visibility !== 'public' && input.visibility !== 'private') {
+      throw httpError(400, '房间可见性参数不正确');
+    }
+    if (!onboarded) throw httpError(400, '请先完成宠物配置');
+    const room = registry.rooms.find((r) => r.ownerAgentId === ownerAgentId && !String(r.id).startsWith('ext:'));
+    if (!room) throw httpError(404, '房间不存在');
+    room.visibility = input.visibility;
+    journal.append('room.visibility_updated', {
+      roomId: room.id,
+      roomName: room.name,
+      visibility: room.visibility,
+    }, { roomId: room.id, scope: 'system' });
+    saveSoon();
+    return snapshot();
+  }
+
   function getInternalMeta() {
     return {
       settings: { autoVisit: settings.autoVisit !== false },
@@ -644,6 +663,7 @@ export function createApp(options = {}) {
     completeOnboarding,
     updatePetProfile,
     updateSettings,
+    updateRoomSettings,
     getInternalMeta,
     setDaily,
     setLastOpenedDay,

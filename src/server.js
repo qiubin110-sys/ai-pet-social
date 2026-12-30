@@ -71,6 +71,7 @@ export function createServer({
 } = {}) {
   const userStore = new JsonUserStore({ dataDir });
   const dailyInFlight = new Map();
+  const userLocks = new Map();
   const nowMs = () => (typeof now === 'function' ? now() : Date.now());
   const sharedProvider = provider || createProvider(env);
   const apps = new Map();
@@ -149,6 +150,19 @@ export function createServer({
     appUnsubs.set(userId, unsubscribe);
     apps.set(userId, app);
     return app;
+  }
+
+  /** 本地 Node 的用户级串行锁：同一用户的设置写入按请求顺序依次执行 */
+  function withUserLock(userId, task) {
+    const prev = userLocks.get(userId) || Promise.resolve();
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const queued = prev.then(() => gate);
+    userLocks.set(userId, queued);
+    return prev.then(task).finally(() => {
+      release();
+      if (userLocks.get(userId) === queued) userLocks.delete(userId);
+    });
   }
 
   /** 宠物每日动态：按 Asia/Shanghai 自然日每人最多 1 次，失败静默降级为「今天在家」 */
@@ -468,6 +482,18 @@ export function createServer({
           return json(res, 200, { ok: true, state });
         }
 
+        if (pathname === '/api/settings/room' && req.method === 'POST') {
+          await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
+          const body = await readJson(req, 16 * 1024);
+          const state = await withUserLock(auth.user.id, async () => {
+            const userApp = await getUserApp(auth.user.id);
+            const snapshot = userApp.updateRoomSettings(body);
+            userApp.flush();
+            return stateWithVisits(snapshot, userStore, auth.user.id);
+          });
+          return json(res, 200, { ok: true, state });
+        }
+
         if (pathname === '/api/pet/daily' && req.method === 'POST') {
           let p = dailyInFlight.get(auth.user.id);
           if (!p) {
@@ -560,8 +586,10 @@ export function createServer({
           if (!app.snapshot().onboarded) return json(res, 400, { error: '请先完成宠物配置' });
           const hostUser = await userStore.findUserById(parsed[1]);
           if (!hostUser) return json(res, 404, { error: '房间不存在' });
+          // 直接串门也强制读取房主最新落盘状态校验 visibility（不能只靠搜索页隐藏或访客缓存）
           const hostApp = await getUserApp(parsed[1]);
-          const host = extractHostRoom(hostApp.serialize());
+          const latestHostState = userStore.loadUserState(parsed[1]) || hostApp.serialize();
+          const host = extractHostRoom(latestHostState);
           if (!host) return json(res, 404, { error: '对方的房间暂时不接待访客' });
           if (roomId !== `ext:${parsed[1]}:${host.hostRoom.id}`) {
             return json(res, 404, { error: '房间不存在' });
