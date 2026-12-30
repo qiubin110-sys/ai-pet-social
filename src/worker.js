@@ -691,6 +691,32 @@ export default {
         }
       }
 
+      const skillActionMatch = pathname.match(/^\/api\/skills\/([^/]+)\/(learn|revoke)$/);
+      if (skillActionMatch && method === 'POST') {
+        let skillId = '';
+        try {
+          skillId = decodeURIComponent(skillActionMatch[1]);
+        } catch (err) {
+          return jsonResponse({ error: '技能不存在' }, 400);
+        }
+        if (!skillId || skillId.length > 80) return jsonResponse({ error: '技能不存在' }, 404);
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        if (!(await userStore.acquireLock(userId, 60000))) {
+          return jsonResponse({ error: '宠物正在忙，等它忙完再试' }, 409);
+        }
+        try {
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          const action = skillActionMatch[2];
+          const result = action === 'learn' ? app.learnSkill(skillId) : app.revokeSkill(skillId);
+          if (!result) return jsonResponse({ error: '技能不存在' }, 404);
+          await userStore.saveUserState(userId, app.serialize());
+          return jsonResponse({ ok: true, ...result });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
       if (pathname === '/api/rooms/search' && method === 'GET') {
         await limit([['searchUser', userId], ['searchIp', await getIpHash()]]);
         const q = url.searchParams.get('q') || '';

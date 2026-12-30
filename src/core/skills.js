@@ -221,6 +221,81 @@ export class SkillService {
     return proposal;
   }
 
+  /** 主人主动点「让它学」：低风险技能直接学会，需要授权的进入待批准申请。 */
+  requestLearning(agentId, skillId) {
+    const agent = this.agents.get(agentId);
+    const skill = this.getSkill(skillId);
+    if (!agent || !skill) return null;
+    if (this.has(agent, skillId)) {
+      return { skill, proposal: null, learned: true, pending: false, alreadyLearned: true };
+    }
+    const existingPending = this.proposals.find(
+      (p) => p.agentId === agentId && p.skillId === skillId && p.status === 'pending',
+    );
+    if (existingPending) {
+      return { skill, proposal: existingPending, learned: false, pending: true, alreadyPending: true };
+    }
+    const proposal = this.requestSkill(agent, skillId, '主人在「它的本事」里主动让它学习');
+    if (!proposal) {
+      return { skill, proposal: null, learned: true, pending: false, alreadyLearned: true };
+    }
+    return {
+      skill,
+      proposal,
+      learned: proposal.status === 'approved',
+      pending: proposal.status === 'pending',
+      alreadyLearned: false,
+    };
+  }
+
+  /** 主人取消已学会的技能，或撤回待批准的技能申请（内核能力不在技能目录里）。 */
+  revoke(agentId, skillId) {
+    const agent = this.agents.get(agentId);
+    const skill = this.getSkill(skillId);
+    if (!agent || !skill) return null;
+
+    let cancelledPending = false;
+    let proposal = null;
+    const pending = this.proposals.find(
+      (p) => p.agentId === agentId && p.skillId === skillId && p.status === 'pending',
+    );
+    if (pending) {
+      pending.status = 'rejected';
+      pending.decidedAt = new Date().toISOString();
+      this.journal.append(
+        'skill.rejected',
+        { proposalId: pending.id, agentId: agent.id, skillId: skill.id, skillName: skill.name },
+        { agentId: agent.id },
+      );
+      cancelledPending = true;
+      proposal = pending;
+    }
+
+    const installed = this.has(agent, skillId);
+    if (installed) {
+      agent.skills = (agent.skills || []).filter((id) => id !== skillId);
+      this.journal.append(
+        'skill.revoked',
+        {
+          agentId: agent.id,
+          agentName: agent.name,
+          skillId: skill.id,
+          skillName: skill.name,
+          icon: skill.icon,
+          by: 'owner',
+        },
+        { agentId: agent.id },
+      );
+    }
+    return {
+      skill,
+      proposal,
+      removed: installed,
+      cancelledPending,
+      notInstalled: !installed && !cancelledPending,
+    };
+  }
+
   _install(agent, skill, proposal, by) {
     proposal.status = 'approved';
     proposal.decidedAt = new Date().toISOString();

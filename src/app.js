@@ -504,6 +504,18 @@ export function createApp(options = {}) {
     return proposal;
   }
 
+  function learnSkill(skillId) {
+    const result = skills.requestLearning(ownerAgentId, skillId);
+    if (result) saveSoon();
+    return result;
+  }
+
+  function revokeSkill(skillId) {
+    const result = skills.revoke(ownerAgentId, skillId);
+    if (result) saveSoon();
+    return result;
+  }
+
   async function chat(text, options = {}) {
     const result = await pet.chat(ownerAgentId, text, options);
     saveSoon();
@@ -746,6 +758,8 @@ export function createApp(options = {}) {
     recall,
     finish,
     decideProposal,
+    learnSkill,
+    revokeSkill,
     chat,
     completeOnboarding,
     updatePetProfile,

@@ -25,6 +25,7 @@
   var expandedFriendId = null;
   var markingRead = {};
   var decidingProposals = {};
+  var skillActionBusy = {};
   var lastToast = { msg: '', at: 0 };
   var toastTimer = null;
   var chatScrollTimer = null;
@@ -227,6 +228,7 @@
     feedbackListLoading = false;
     feedbackSubmitting = false;
     feedbackDeleting = {};
+    skillActionBusy = {};
     var feedbackMask = $('#feedbackMask');
     if (feedbackMask) {
       feedbackMask.classList.remove('open');
@@ -782,13 +784,29 @@
     });
     (state.skillsCatalog || []).forEach(function (s) {
       var has = installedIds.indexOf(s.id) >= 0;
-      var stateText = has ? '已学会' : (s.pending ? '待批准' : '未学');
-      rows.push('<div class="skill-row" style="' + (has ? '' : 'opacity:.58') + '">' +
+      var pending = Boolean(s.pending);
+      var busy = Boolean(skillActionBusy[s.id]);
+      var stateText = has ? '已学会' : (pending ? '待批准' : '未学');
+      var actionHtml = '';
+      if (has) {
+        actionHtml = '<button type="button" class="skill-action-btn danger" data-skill-revoke="' + esc(s.id) + '"' +
+          (busy ? ' disabled' : '') + '>' + (busy ? '处理中…' : '取消学习') + '</button>';
+      } else if (pending) {
+        actionHtml = '<button type="button" class="skill-action-btn" data-skill-revoke="' + esc(s.id) + '"' +
+          (busy ? ' disabled' : '') + '>' + (busy ? '处理中…' : '取消申请') + '</button>';
+      } else {
+        actionHtml = '<button type="button" class="skill-action-btn learn" data-skill-learn="' + esc(s.id) + '"' +
+          (busy ? ' disabled' : '') + '>' + (busy ? '处理中…' : (s.autoApprove ? '让它学' : '申请学习')) + '</button>';
+      }
+      rows.push('<div class="skill-row" style="' + (has ? '' : 'opacity:.68') + '">' +
         '<span class="skill-ico">' + esc(s.icon) + '</span>' +
         '<div class="skill-row-info"><b>' + esc(s.name) + '</b><small>' +
           esc(s.description) + ' · 权限：' + esc((s.permissions || []).join('、')) +
         '</small></div>' +
-        '<span class="skill-state">' + stateText + '</span>' +
+        '<div class="skill-row-side">' +
+          '<span class="skill-state' + (has ? ' learned' : (pending ? ' pending' : '')) + '">' + stateText + '</span>' +
+          actionHtml +
+        '</div>' +
       '</div>');
     });
     skillsEl.innerHTML = rows.join('');
@@ -1530,7 +1548,7 @@
       refreshState();
       return;
     }
-    if (ev.type === 'skill.rejected') {
+    if (ev.type === 'skill.rejected' || ev.type === 'skill.revoked') {
       refreshState();
       return;
     }
@@ -1924,6 +1942,54 @@
       showToast(err.message);
     }).finally(function () {
       decidingProposals[id] = false;
+    });
+  }
+
+  function learnSkill(skillId) {
+    if (!skillId || skillActionBusy[skillId]) return;
+    skillActionBusy[skillId] = true;
+    renderRoom();
+    api('/api/skills/' + encodeURIComponent(skillId) + '/learn', {
+      method: 'POST',
+      body: {},
+    }).then(function (res) {
+      if (res && res.alreadyLearned) {
+        showToast('它已经学会这个本事啦');
+      } else if (res && res.pending) {
+        showToast('已经帮它发起申请，确认权限后就会学会');
+      } else {
+        var name = (res && res.skill && res.skill.name) || '新本事';
+        showToast(((state && state.owner && state.owner.name) || '它') + ' 学会了「' + name + '」');
+      }
+      return refreshState();
+    }).catch(function (err) {
+      showToast('学习失败：' + ((err && err.message) || '请稍后再试'));
+      return refreshState().catch(function () {});
+    }).finally(function () {
+      skillActionBusy[skillId] = false;
+      if (state) renderRoom();
+    });
+  }
+
+  function revokeSkill(skillId) {
+    if (!skillId || skillActionBusy[skillId]) return;
+    skillActionBusy[skillId] = true;
+    renderRoom();
+    api('/api/skills/' + encodeURIComponent(skillId) + '/revoke', {
+      method: 'POST',
+      body: {},
+    }).then(function (res) {
+      var name = (res && res.skill && res.skill.name) || '这个本事';
+      if (res && res.cancelledPending) showToast('已取消「' + name + '」的申请');
+      else if (res && res.removed) showToast('已经取消学习「' + name + '」');
+      else showToast('它本来就没学这个本事');
+      return refreshState();
+    }).catch(function (err) {
+      showToast('取消失败：' + ((err && err.message) || '请稍后再试'));
+      return refreshState().catch(function () {});
+    }).finally(function () {
+      skillActionBusy[skillId] = false;
+      if (state) renderRoom();
     });
   }
 
@@ -2328,6 +2394,19 @@
       if (chip) {
         submitChat(chip.getAttribute('data-chip'));
         setView('home');
+        return;
+      }
+
+      var learnSkillBtn = target.closest('[data-skill-learn]');
+      if (learnSkillBtn) {
+        if (learnSkillBtn.disabled) return;
+        learnSkill(learnSkillBtn.getAttribute('data-skill-learn'));
+        return;
+      }
+      var revokeSkillBtn = target.closest('[data-skill-revoke]');
+      if (revokeSkillBtn) {
+        if (revokeSkillBtn.disabled) return;
+        revokeSkill(revokeSkillBtn.getAttribute('data-skill-revoke'));
         return;
       }
 

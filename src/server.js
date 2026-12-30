@@ -638,6 +638,28 @@ export function createServer({
           return json(res, 200, { ok: true, proposal });
         }
 
+        const skillActionMatch = pathname.match(/^\/api\/skills\/([^/]+)\/(learn|revoke)$/);
+        if (skillActionMatch && req.method === 'POST') {
+          let skillId = '';
+          try {
+            skillId = decodeURIComponent(skillActionMatch[1]);
+          } catch (err) {
+            return json(res, 400, { error: '技能不存在' });
+          }
+          if (!skillId || skillId.length > 80) return json(res, 404, { error: '技能不存在' });
+          await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
+          const action = skillActionMatch[2];
+          const result = await withUserLock(auth.user.id, async () => {
+            const userApp = await getUserApp(auth.user.id);
+            const out = action === 'learn' ? userApp.learnSkill(skillId) : userApp.revokeSkill(skillId);
+            if (!out) return null;
+            userApp.flush();
+            return out;
+          });
+          if (!result) return json(res, 404, { error: '技能不存在' });
+          return json(res, 200, { ok: true, ...result });
+        }
+
         if (pathname === '/api/rooms/search' && req.method === 'GET') {
           await limit(req, [['searchUser', auth.user.id], ['searchIp', 'ip']]);
           const q = url.searchParams.get('q') || '';
