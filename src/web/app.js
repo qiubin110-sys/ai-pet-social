@@ -787,26 +787,22 @@
       var pending = Boolean(s.pending);
       var busy = Boolean(skillActionBusy[s.id]);
       var stateText = has ? '已学会' : (pending ? '待批准' : '未学');
-      var actionHtml = '';
+      var stateClass = 'skill-state toggle' + (has ? ' learned' : (pending ? ' pending' : ''));
+      var actionAttr;
       if (has) {
-        actionHtml = '<button type="button" class="skill-action-btn danger" data-skill-revoke="' + esc(s.id) + '"' +
-          (busy ? ' disabled' : '') + '>' + (busy ? '处理中…' : '取消学习') + '</button>';
+        actionAttr = ' data-skill-revoke="' + esc(s.id) + '" title="点击取消学习" aria-label="取消学习' + esc(s.name) + '"';
       } else if (pending) {
-        actionHtml = '<button type="button" class="skill-action-btn" data-skill-revoke="' + esc(s.id) + '"' +
-          (busy ? ' disabled' : '') + '>' + (busy ? '处理中…' : '取消申请') + '</button>';
+        actionAttr = ' data-skill-revoke="' + esc(s.id) + '" title="点击取消申请" aria-label="取消申请' + esc(s.name) + '"';
       } else {
-        actionHtml = '<button type="button" class="skill-action-btn learn" data-skill-learn="' + esc(s.id) + '"' +
-          (busy ? ' disabled' : '') + '>' + (busy ? '处理中…' : (s.autoApprove ? '让它学' : '申请学习')) + '</button>';
+        actionAttr = ' data-skill-learn="' + esc(s.id) + '" title="点击学习" aria-label="学习' + esc(s.name) + '"';
       }
-      rows.push('<div class="skill-row" style="' + (has ? '' : 'opacity:.68') + '">' +
+      rows.push('<div class="skill-row">' +
         '<span class="skill-ico">' + esc(s.icon) + '</span>' +
         '<div class="skill-row-info"><b>' + esc(s.name) + '</b><small>' +
           esc(s.description) + ' · 权限：' + esc((s.permissions || []).join('、')) +
         '</small></div>' +
-        '<div class="skill-row-side">' +
-          '<span class="skill-state' + (has ? ' learned' : (pending ? ' pending' : '')) + '">' + stateText + '</span>' +
-          actionHtml +
-        '</div>' +
+        '<button type="button" class="' + stateClass + '"' + actionAttr +
+          (busy ? ' disabled' : '') + '>' + stateText + '</button>' +
       '</div>');
     });
     skillsEl.innerHTML = rows.join('');

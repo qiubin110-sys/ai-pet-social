@@ -195,12 +195,16 @@ test('技能接口：学习、取消申请、取消学习、未知技能 404 全
 
 test('前端技能行与 Worker 路由都包含学习/取消入口', () => {
   const web = fs.readFileSync(new URL('../src/web/app.js', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../src/web/styles.css', import.meta.url), 'utf8');
   const html = fs.readFileSync(new URL('../src/web/index.html', import.meta.url), 'utf8');
   const worker = fs.readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
   assert.match(web, /data-skill-learn/);
   assert.match(web, /data-skill-revoke/);
-  assert.match(web, /取消学习/);
-  assert.match(web, /申请学习/);
-  assert.match(html, /让它学习新本事/);
+  assert.match(web, /skill-state toggle/);
+  assert.match(web, /stateText = has \? '已学会' : \(pending \? '待批准' : '未学'\)/);
+  assert.doesNotMatch(web, /skill-row-side/);
+  assert.doesNotMatch(web, /skill-action-btn/);
+  assert.match(css, /\.skill-state\.toggle/);
+  assert.match(html, /点右侧状态标签可以学会或取消/);
   assert.match(worker, /\/api\\\/skills\\\/\(\[\^\/\]\+\)\\\/\(learn\|revoke\)/);
 });

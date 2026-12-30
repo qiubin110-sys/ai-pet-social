@@ -618,28 +618,14 @@ html.native-app .web-download-entry { display: none !important; }
 .skill-row-info { flex: 1; min-width: 0; }
 .skill-row-info b { display: block; font-size: 12px; font-weight: 700; }
 .skill-row-info small { display: block; font-size: 10.5px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.skill-state { font-size: 10px; font-weight: 700; color: #8b7ca3; background: rgba(183, 164, 227, 0.14); padding: 3px 7px; border-radius: 99px; }
+.skill-state { font-family: inherit; font-size: 10px; font-weight: 700; line-height: 1.25; color: #8b7ca3; background: rgba(183, 164, 227, 0.14); padding: 4px 8px; border: 0; border-radius: 99px; white-space: nowrap; }
 .skill-state.core { color: #b16c58; background: #ffeadf; }
-.skill-state.learned { color: #2f8c69; background: #e6f7f0; }
-.skill-state.pending { color: #a16b3e; background: #fff0dd; }
-.skill-row-side { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-.skill-action-btn {
-  font-family: inherit;
-  border: 1px solid rgba(160, 145, 190, 0.32);
-  background: rgba(255, 255, 255, 0.82);
-  color: #6f6088;
-  border-radius: 99px;
-  padding: 4px 9px;
-  font-size: 10.5px;
-  font-weight: 700;
-  line-height: 1.25;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.skill-action-btn.learn { border-color: #ffd5c7; background: linear-gradient(135deg, #ffe6dc, #f3e9ff); color: #5a476f; }
-.skill-action-btn.danger { color: #b26a62; border-color: rgba(214, 150, 140, 0.36); background: rgba(255, 248, 245, 0.85); }
-.skill-action-btn:disabled { opacity: 0.55; cursor: default; }
-.skill-action-btn:active:not(:disabled) { transform: scale(0.97); }
+.skill-state.toggle { cursor: pointer; transition: transform 0.12s ease, opacity 0.12s ease; }
+.skill-state.toggle.learned { color: #2f8c69; background: #e6f7f0; }
+.skill-state.toggle.pending { color: #a16b3e; background: #fff0dd; }
+.skill-state.toggle:disabled { opacity: 0.55; cursor: default; }
+.skill-state.toggle:active:not(:disabled) { transform: scale(0.94); }
+.skill-state.toggle:focus-visible { outline: 2px solid rgba(242, 142, 125, 0.6); outline-offset: 2px; }
 
 /* ===== 旁观台 ===== */
 .live-badge { font-size: 11px; font-weight: 750; color: #2f8c69; background: #e6f7f0; border-radius: 99px; padding: 5px 10px; white-space: nowrap; border: 1px solid rgba(255, 255, 255, 0.9); }
