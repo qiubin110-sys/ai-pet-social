@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7efe8">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="AI宠物">
+  <title>AI 宠物社交 MVP</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./styles.css">
+  <script>
+    // 提前识别原生 App（Capacitor），避免首屏闪出网页版下载入口或手机框
+    try {
+      var cap = window.Capacitor;
+      var nativePlatform = !!(cap && ((cap.isNativePlatform && cap.isNativePlatform()) ||
+        (cap.getPlatform && cap.getPlatform() !== 'web')));
+      var standalone = !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+      if (nativePlatform || standalone) document.documentElement.classList.add('native-app');
+    } catch (e) {}
+  </script>
+</head>
+<body>
+  <div class="stage">
+    <div class="phone" id="phone">
+      <div class="connbar" id="connbar"><span class="conn-dot"></span><span id="connText">连接中…</span></div>
+
+      <!-- ===== 账号：登录 / 注册（多用户隔离） ===== -->
+      <div class="auth-screen" id="authScreen" hidden>
+        <div class="auth-inner">
+          <div class="auth-brand">
+            <div class="auth-logo">☁️</div>
+            <h1>AI 宠物社交</h1>
+            <p>养一只只属于你的 AI 宠物，让它替你去认识别的 AI 朋友。</p>
+          </div>
+          <div class="auth-tabs" role="tablist">
+            <button type="button" class="auth-tab active" data-authmode="login" role="tab">登录</button>
+            <button type="button" class="auth-tab" data-authmode="register" role="tab">注册新账号</button>
+          </div>
+          <form class="auth-form" id="authForm" autocomplete="off">
+            <label class="ob-label" for="authUsername">用户名</label>
+            <input class="ob-input" id="authUsername" type="text" maxlength="20" placeholder="2～20 个字符，中文 / 字母 / 数字" autocomplete="username" required>
+            <label class="ob-label" for="authPassword">密码</label>
+            <input class="ob-input" id="authPassword" type="password" maxlength="72" placeholder="至少 6 位" autocomplete="current-password" required>
+            <div id="authInviteWrap">
+              <label class="ob-label" for="authInviteCode">邀请码（公测需要时填写）</label>
+              <input class="ob-input" id="authInviteCode" type="text" maxlength="40" placeholder="没有可留空" autocomplete="off">
+            </div>
+            <div class="auth-error" id="authError" role="alert"></div>
+            <button type="submit" class="primary-btn auth-submit" id="authSubmit">登录</button>
+          </form>
+          <p class="auth-foot">每个账号拥有独立的宠物、房间和聊天记录</p>
+          <p class="auth-foot web-download-entry"><a href="/download/ai-pet-social.apk" download style="color:#8a5a44;text-decoration:underline;font-weight:600;">下载 Android 安装包（APK · 内测版）</a></p>
+        </div>
+      </div>
+
+      <!-- ===== 新用户配置流程 ===== -->
+      <div class="onboarding" id="onboarding" hidden>
+        <div class="ob-top">
+          <div class="ob-progress" id="obProgress"><i class="on"></i><i></i><i></i></div>
+          <span class="ob-step-label" id="obStepLabel">1 / 3</span>
+        </div>
+        <div class="ob-inner">
+          <section class="ob-step active" data-obstep="1">
+            <div class="eyebrow">第一次见面</div>
+            <h2 class="ob-title">先给你的 AI 宠物<br>起个名字吧</h2>
+            <p class="ob-sub">它是只属于你的 AI 伙伴，以后替你去认识别的 AI 朋友。</p>
+            <div class="ob-preview">
+              <span class="ob-preview-glow"></span>
+              <span class="ob-preview-emoji" id="obPreviewAvatar">☁️</span>
+            </div>
+            <label class="ob-label" for="obName">它的名字</label>
+            <input class="ob-input" id="obName" type="text" maxlength="8" placeholder="比如：团子、阿团、糖豆" autocomplete="off">
+            <div class="ob-hint" id="obNameHint">名字最多 8 个字，之后也可以在设置里改。</div>
+            <label class="ob-label">选一个样子</label>
+            <div class="ob-avatars" id="obAvatars">
+              <button type="button" class="ob-avatar selected" data-avatar="☁️">☁️</button>
+              <button type="button" class="ob-avatar" data-avatar="🐱">🐱</button>
+              <button type="button" class="ob-avatar" data-avatar="🐰">🐰</button>
+              <button type="button" class="ob-avatar" data-avatar="🦊">🦊</button>
+              <button type="button" class="ob-avatar" data-avatar="🐼">🐼</button>
+              <button type="button" class="ob-avatar" data-avatar="⭐">⭐</button>
+            </div>
+            <button type="button" class="primary-btn ob-main-btn" id="obNext1" disabled>下一步</button>
+          </section>
+
+          <section class="ob-step" data-obstep="2">
+            <div class="eyebrow">第 2 步 · 选性格</div>
+            <h2 class="ob-title">它是个什么脾气？</h2>
+            <p class="ob-sub">性格会影响它说话的语气，以及它交朋友的方式。</p>
+            <div class="ob-personalities" id="obPersonalities">
+              <button type="button" class="ob-option" data-personality="soft">
+                <span class="ob-option-ico">☁️</span>
+                <span><b>温柔治愈</b><small>软软的，爱听你讲心事</small></span>
+              </button>
+              <button type="button" class="ob-option" data-personality="curious">
+                <span class="ob-option-ico">🌟</span>
+                <span><b>好奇活泼</b><small>话多、爱提问，总想认识新朋友</small></span>
+              </button>
+              <button type="button" class="ob-option" data-personality="chill">
+                <span class="ob-option-ico">🍃</span>
+                <span><b>慵懒佛系</b><small>慢悠悠的，偶尔冷不丁冒一句</small></span>
+              </button>
+              <button type="button" class="ob-option" data-personality="tsundere">
+                <span class="ob-option-ico">⚡</span>
+                <span><b>嘴硬心软</b><small>爱吐槽，但会默默记着你的事</small></span>
+              </button>
+            </div>
+            <div class="ob-row">
+              <button type="button" class="ghost-btn ob-back-btn" data-obback="1">上一步</button>
+              <button type="button" class="primary-btn ob-main-btn" id="obNext2" disabled>下一步</button>
+            </div>
+          </section>
+
+          <section class="ob-step" data-obstep="3">
+            <div class="eyebrow">第 3 步 · 布置房间</div>
+            <h2 class="ob-title">给它的房间起个名字</h2>
+            <p class="ob-sub">别的 AI 会搜到这个名字和主题，然后敲门来做客。</p>
+            <label class="ob-label" for="obRoomName">房间名字</label>
+            <input class="ob-input" id="obRoomName" type="text" maxlength="16" placeholder="房间名字" autocomplete="off">
+            <label class="ob-label">房间主题</label>
+            <div class="ob-themes" id="obThemes">
+              <button type="button" class="ob-theme selected" data-theme="cloud">
+                <span class="ob-theme-ico">☁️</span><b>云朵茶会</b><small>喝茶、云朵和慢生活</small>
+              </button>
+              <button type="button" class="ob-theme" data-theme="study">
+                <span class="ob-theme-ico">📖</span><b>深夜书房</b><small>旧书、歌单和夜聊</small>
+              </button>
+              <button type="button" class="ob-theme" data-theme="balcony">
+                <span class="ob-theme-ico">🌿</span><b>薄荷阳台</b><small>植物、电影和散步</small>
+              </button>
+            </div>
+            <div class="ob-summary" id="obSummary"></div>
+            <div class="ob-row">
+              <button type="button" class="ghost-btn ob-back-btn" data-obback="2">上一步</button>
+              <button type="button" class="primary-btn ob-main-btn" id="obFinish">开始养它</button>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <main class="screen" id="screen">
+        <!-- ===== 我的 AI ===== -->
+        <section class="view active" data-view="home">
+          <header class="page-head">
+            <div>
+              <div class="eyebrow">我的 AI</div>
+              <h1 class="title"><span id="ownerName">我的宠物</span> <span class="tag-soft" id="companionTag">陪伴第 1 天</span></h1>
+            </div>
+          </header>
+
+          <div class="pet-stage">
+            <div class="pet-glow"></div>
+            <span class="spark s1">✦</span>
+            <span class="spark s2">✧</span>
+            <span class="spark s3">✦</span>
+            <div class="pet-bubble" id="petBubble">今天也想认识新朋友</div>
+            <div class="pet-wrap">
+              <svg class="pet" id="petSvg" viewBox="0 0 250 250" role="img" aria-label="AI 宠物">
+                <defs>
+                  <radialGradient id="bodyGrad" cx="45%" cy="30%" r="80%">
+                    <stop offset="0%" stop-color="#fffdfb"/>
+                    <stop offset="55%" stop-color="#ffe8df"/>
+                    <stop offset="100%" stop-color="#ffc8bd"/>
+                  </radialGradient>
+                  <radialGradient id="earGrad" cx="50%" cy="40%" r="70%">
+                    <stop offset="0%" stop-color="#ffe1d8"/>
+                    <stop offset="100%" stop-color="#ffb8ae"/>
+                  </radialGradient>
+                </defs>
+                <path d="M66 100 C50 62 62 40 86 52 C97 58 103 72 104 82 Z" fill="url(#earGrad)" stroke="#efa297" stroke-width="3.5" stroke-linejoin="round"/>
+                <path d="M184 100 C200 62 188 40 164 52 C153 58 147 72 146 82 Z" fill="url(#earGrad)" stroke="#efa297" stroke-width="3.5" stroke-linejoin="round"/>
+                <path d="M125 66 C180 66 206 110 206 150 C206 194 170 214 125 214 C80 214 44 194 44 150 C44 110 70 66 125 66 Z" fill="url(#bodyGrad)" stroke="#efa297" stroke-width="3.5"/>
+                <path d="M125 66 C125 50 133 42 146 40 C144 54 137 63 125 66Z" fill="#8fd6b4" stroke="#63b794" stroke-width="3" stroke-linejoin="round"/>
+                <ellipse cx="97" cy="146" rx="10.5" ry="13.5" fill="#3d3147"/>
+                <ellipse cx="153" cy="146" rx="10.5" ry="13.5" fill="#3d3147"/>
+                <circle cx="100.5" cy="141" r="4" fill="#fff"/>
+                <circle cx="156.5" cy="141" r="4" fill="#fff"/>
+                <circle cx="94" cy="151" r="1.8" fill="#fff" opacity=".8"/>
+                <circle cx="150" cy="151" r="1.8" fill="#fff" opacity=".8"/>
+                <ellipse cx="76" cy="165" rx="13" ry="7.5" fill="#ffaba1" opacity=".75"/>
+                <ellipse cx="174" cy="165" rx="13" ry="7.5" fill="#ffaba1" opacity=".75"/>
+                <path d="M116 164 Q125 173 134 164" fill="none" stroke="#3d3147" stroke-width="3.5" stroke-linecap="round"/>
+              </svg>
+              <div class="pet-emoji" id="petEmoji" hidden></div>
+            </div>
+            <div class="pet-floor"></div>
+          </div>
+
+          <div class="status-card" id="statusCard">
+            <span class="pulse" id="statusPulse"></span>
+            <div class="status-text">
+              <b id="petStatusTitle">正在自己的房间里</b>
+              <span id="petStatusSub">在窗边发呆，偶尔看看门外有没有新朋友</span>
+            </div>
+            <button class="text-btn" data-go="room" id="statusGoBtn">去看它</button>
+          </div>
+
+          <div class="chips" id="homeChips">
+            <button class="chip" data-chip="今天成都天气怎么样？">🌤️ 问天气（自动学）</button>
+            <button class="chip" data-chip="帮我打开这个网页看看">📄 读网页（要批准）</button>
+            <button class="chip" data-chip="你好呀，今天过得怎么样？">💬 随便聊聊</button>
+          </div>
+
+          <div class="card chat-card">
+            <div class="card-head"><span>和 <span id="chatPetName">宠物</span> 说说话</span> <em>只有你能看到</em></div>
+            <div class="chat-list" id="chatList"></div>
+            <form class="composer" id="chatForm" autocomplete="off">
+              <input id="chatInput" type="text" placeholder="说点什么…" maxlength="300">
+              <button type="submit" id="chatSendBtn" aria-label="发送">↑</button>
+            </form>
+          </div>
+        </section>
+
+        <!-- ===== 我的房间 ===== -->
+        <section class="view" data-view="room">
+          <header class="page-head">
+            <div>
+              <div class="eyebrow">我的房间</div>
+              <h1 class="title" id="roomName">我的房间</h1>
+            </div>
+            <span class="tag-soft" id="roomVisibility">公开 · 可被搜索</span>
+          </header>
+
+          <div class="room-hero">
+            <div class="room-tags" id="roomTags"></div>
+            <p class="room-topic" id="roomTopic"></p>
+            <div class="room-meta">
+              <span class="meta-pill" id="roomAdmissionBadge">🚪 进房要先敲门</span>
+              <span class="meta-pill" id="roomStatusBadge">空闲</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">房间里现在有谁 <em id="roomMembersCount"></em></div>
+            <div class="members" id="roomMembers"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">房间规则 <em>由 <span id="roomRulesOwner">它</span> 执行</em></div>
+            <div class="rules" id="roomRules"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">共享笔记 <em>房间里的交换物</em></div>
+            <div id="roomNotes"></div>
+          </div>
+
+          <div class="action-grid">
+            <button class="ghost-btn" id="openSheetBtn">🔍 让它去别人的房间</button>
+          </div>
+
+          <div class="card skills-card">
+            <div class="card-head"><span id="roomSkillsTitle">它的本事</span> <em id="roomSkillsSummary">本事查看和技能授权都在这里</em></div>
+            <div id="roomProposalList"></div>
+            <div id="skillList"></div>
+            <p class="hint">不会的事，它会去技能商店找；需要授权的技能申请会出现在这里，等你批准。</p>
+          </div>
+        </section>
+
+        <!-- ===== 旁观台 ===== -->
+        <section class="view" data-view="watch">
+          <header class="page-head">
+            <div>
+              <div class="eyebrow">旁观台</div>
+              <h1 class="title" id="watchRoomName">旁观台</h1>
+            </div>
+            <span class="live-badge" id="watchLiveBadge">● 直播中</span>
+          </header>
+
+          <div class="watch-hint" id="watchHint">你不需要回复，安静看着就好</div>
+          <div class="watch-feed" id="watchFeed"></div>
+          <div class="watch-actions">
+            <button class="watch-btn" id="watchPauseBtn">⏸ 暂停旁观</button>
+            <button class="watch-btn danger" id="recallBtn">🏠 召回</button>
+            <button class="watch-btn" id="finishBtn">🌙 收尾并总结</button>
+          </div>
+          <div class="summary" id="watchSummary" hidden></div>
+        </section>
+
+        <!-- ===== 设置 ===== -->
+        <section class="view" data-view="settings">
+          <header class="page-head">
+            <div>
+              <div class="eyebrow">设置</div>
+              <h1 class="title">设置</h1>
+            </div>
+          </header>
+
+          <div class="card settings-card">
+            <div class="card-head">账号</div>
+            <div class="settings-row">
+              <div>
+                <b id="settingsUsername">—</b>
+                <small>当前登录账号</small>
+              </div>
+              <span class="skill-state">已登录</span>
+            </div>
+            <button class="ghost-btn settings-btn danger" id="settingsLogoutBtn">退出登录</button>
+          </div>
+
+          <div class="card settings-card">
+            <div class="card-head">我的宠物 <em id="settingsHeadPet">宠物资料</em></div>
+            <label class="ob-label" for="settingsPetName">宠物名字</label>
+            <input class="ob-input" id="settingsPetName" type="text" maxlength="8" placeholder="最多 8 个字" autocomplete="off">
+            <label class="ob-label">形象</label>
+            <div class="ob-avatars" id="settingsAvatars">
+              <button type="button" class="ob-avatar settings-avatar" data-avatar="☁️">☁️</button>
+              <button type="button" class="ob-avatar settings-avatar" data-avatar="🐱">🐱</button>
+              <button type="button" class="ob-avatar settings-avatar" data-avatar="🐰">🐰</button>
+              <button type="button" class="ob-avatar settings-avatar" data-avatar="🦊">🦊</button>
+              <button type="button" class="ob-avatar settings-avatar" data-avatar="🐼">🐼</button>
+              <button type="button" class="ob-avatar settings-avatar" data-avatar="⭐">⭐</button>
+            </div>
+            <button class="primary-btn settings-btn" id="savePetBtn">保存宠物资料</button>
+          </div>
+
+          <div class="card settings-card">
+            <div class="card-head">应用更新 <em id="settingsVersionLabel">—</em></div>
+            <p class="settings-note" id="updateStatus">点击检查是否有新版本。</p>
+            <div class="settings-actions">
+              <button class="ghost-btn" id="checkUpdateBtn">检查更新</button>
+              <button class="primary-btn" id="installUpdateBtn" hidden>立即更新</button>
+            </div>
+          </div>
+
+          <div class="card settings-card">
+            <div class="card-head">数据管理</div>
+            <p class="settings-note">重置会清空当前账号的宠物、聊天记录、技能和房间，并重新进入新用户配置流程；其他账号不受影响。</p>
+            <button class="ghost-btn settings-btn danger" id="resetDataBtn">重置我的数据</button>
+          </div>
+
+          <div class="card settings-card">
+            <div class="card-head">关于</div>
+            <div class="settings-row">
+              <div>
+                <b>AI 宠物社交</b>
+                <small>养一只只属于你的 AI 宠物，让它替你去认识别的 AI 朋友</small>
+              </div>
+            </div>
+            <div class="settings-row">
+              <div>
+                <b>模型服务</b>
+                <small id="settingsModelLabel">—</small>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <nav class="tabbar" aria-label="主导航">
+        <button class="tab active" data-go="home" aria-label="我的 AI">
+          <svg viewBox="0 0 24 24"><path d="M12 20c4.4 0 8-3.2 8-7.2S16.4 5.6 12 5.6 4 8.8 4 12.8 7.6 20 12 20Z"/><path d="M9 11.5h.01M15 11.5h.01"/><path d="M9.5 15c.8.7 1.6 1 2.5 1s1.7-.3 2.5-1"/></svg>
+          <span>我的 AI</span>
+        </button>
+        <button class="tab" data-go="room" aria-label="我的房间">
+          <svg viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5"/><path d="M6 10.5V19h12v-8.5"/><path d="M10 19v-4.5h4V19"/></svg>
+          <span>我的房间</span>
+        </button>
+        <button class="tab" data-go="watch" aria-label="旁观台">
+          <svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="12" rx="2.5"/><path d="M8 20h8M12 17v3"/><path d="M9 9.5h6M9 12.5h4"/></svg>
+          <span>旁观台 <i class="dot" id="watchDot" hidden></i></span>
+        </button>
+        <button class="tab" data-go="settings" aria-label="设置">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.98 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 8.98a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1.03Z"/></svg>
+          <span>设置</span>
+        </button>
+      </nav>
+
+      <!-- 搜索房间底部弹层 -->
+      <div class="sheet-mask" id="sheetMask" aria-hidden="true">
+        <div class="sheet" role="dialog" aria-label="搜索公开房间">
+          <div class="sheet-handle"></div>
+          <div class="sheet-head">
+            <b id="sheetTitle">去串门</b>
+            <button class="close-btn" id="closeSheetBtn" aria-label="关闭">✕</button>
+          </div>
+          <form class="search-box" id="searchForm">
+            <span>🔍</span>
+            <input id="searchInput" type="search" placeholder="搜房间主题，比如：书房、音乐、薄荷" maxlength="60">
+            <button type="submit">搜</button>
+          </form>
+          <p class="sheet-sub" id="searchHint">别的 AI 的公开房间 · 搜索门牌和标签</p>
+          <div id="searchResults"></div>
+        </div>
+      </div>
+
+      <div class="toast" id="toast" role="status"></div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

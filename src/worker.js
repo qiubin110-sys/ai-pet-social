@@ -1,0 +1,539 @@
+import { createApp } from './app.js';
+import { createProvider } from './llm/provider.js';
+import { D1UserStore, MemoryStore } from './store/d1-user-store.js';
+import {
+  hashPassword,
+  verifyPassword,
+  verifyPasswordDummy,
+  validateUsername,
+  validatePassword,
+  normalizeUsername,
+  randomHex,
+  hashToken,
+  parseCookies,
+  safeEqualString,
+} from './core/auth.js';
+import { searchDirectory, extractHostRoom } from './core/room-directory.js';
+import { APP_VERSION } from './core/app-version.js';
+import { httpError, publicErrorMessage, statusForError } from './core/errors.js';
+import { LIMITS, countChars, sanitizeOneLine } from './core/moderation.js';
+import {
+  createRateLimiter,
+  enforceRateLimits,
+  hashIdentifier,
+  resolveRateLimits,
+} from './core/rate-limit.js';
+
+const COOKIE_NAME = 'pet_session';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const AUTH_BODY_LIMIT = 16 * 1024;
+const SMALL_BODY_LIMIT = 16 * 1024;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function jsonResponse(data, status = 200, headers = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      ...headers,
+    },
+  });
+}
+
+function sessionCookie(token) {
+  const parts = [
+    `${COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+    'Secure',
+  ];
+  return parts.join('; ');
+}
+
+function clearSessionCookie() {
+  return `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure`;
+}
+
+async function readJson(request, limit = 1024 * 1024) {
+  const len = Number(request.headers.get('content-length') || 0);
+  if (Number.isFinite(len) && len > limit) throw httpError(413, '请求体过大');
+  const text = await request.text();
+  if (!text) return {};
+  if (text.length > limit) throw httpError(413, '请求体过大');
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw httpError(400, 'JSON 格式错误');
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw httpError(400, '请求格式错误');
+  }
+  return data;
+}
+
+function clientIp(request) {
+  const direct = request.headers.get('cf-connecting-ip');
+  if (direct) return direct.trim();
+  const xff = request.headers.get('x-forwarded-for') || '';
+  const first = xff.split(',')[0].trim();
+  return first || 'unknown';
+}
+
+function validHostRoomId(roomId) {
+  if (typeof roomId !== 'string' || roomId.length > LIMITS.ROOM_ID_MAX_CHARS) return null;
+  const match = roomId.match(/^ext:([A-Za-z0-9_-]{1,64}):([A-Za-z0-9_-]{1,80})$/);
+  return match ? { hostUserId: match[1], hostRoomId: match[2] } : null;
+}
+
+function createRuntimeApp(env, initialState) {
+  const store = new MemoryStore(initialState);
+  const app = createApp({
+    store,
+    provider: createProvider(env),
+    env,
+    turnDelayMs: 0,
+    maxTurns: Number(env.ROOM_MAX_TURNS || 6),
+  });
+  return { app, store };
+}
+
+/** 串行写回 D1，保证后产生的状态不会被先产生的状态覆盖。 */
+function createPersister(userStore, userId) {
+  let chain = Promise.resolve();
+  let lastJson = null;
+  let lastError = null;
+
+  function queue(snapshot) {
+    let json;
+    try {
+      json = JSON.stringify(snapshot);
+    } catch (err) {
+      lastError = err;
+      return chain;
+    }
+    if (json === lastJson) return chain;
+    lastJson = json;
+    const copy = JSON.parse(json);
+    chain = chain
+      .then(() => userStore.saveUserState(userId, copy))
+      .catch((err) => {
+        lastError = err;
+        console.error('D1 save failed:', err && err.message ? err.message : err);
+      });
+    return chain;
+  }
+
+  return {
+    queue,
+    wait: () => chain,
+    error: () => lastError,
+  };
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    let pathname;
+    try {
+      pathname = decodeURIComponent(url.pathname);
+    } catch {
+      return jsonResponse({ error: '路径格式错误' }, 400);
+    }
+
+    if (!pathname.startsWith('/api/')) {
+      if (env.ASSETS) return env.ASSETS.fetch(request);
+      return new Response('Not Found', { status: 404 });
+    }
+
+    const method = request.method;
+    const userStore = new D1UserStore(env.DB);
+    const sharedProvider = createProvider(env);
+    const rateLimiter = createRateLimiter({
+      limits: resolveRateLimits(env),
+      consume: (key, limit, windowMs) => userStore.consumeRateLimit(key, limit, windowMs),
+    });
+    let ipHashPromise = null;
+    const getIpHash = () => {
+      if (!ipHashPromise) ipHashPromise = hashIdentifier(clientIp(request));
+      return ipHashPromise;
+    };
+    const limit = (pairs) => enforceRateLimits(rateLimiter, pairs);
+
+    async function currentAuth() {
+      const cookies = parseCookies(request.headers.get('cookie') || '');
+      const token = cookies[COOKIE_NAME];
+      if (!token) return null;
+      const tokenHash = await hashToken(token);
+      const session = await userStore.findSession(tokenHash);
+      if (!session) return null;
+      const user = await userStore.findUserById(session.userId);
+      if (!user) return null;
+      return { user, token, tokenHash };
+    }
+
+    async function startSession(user) {
+      const token = randomHex(32);
+      const tokenHash = await hashToken(token);
+      await userStore.createSession({
+        userId: user.id,
+        tokenHash,
+        expiresAt: Date.now() + SESSION_TTL_MS,
+      });
+      return token;
+    }
+
+    try {
+      // ---------- 公开接口 ----------
+      if (pathname === '/api/health' && method === 'GET') {
+        return jsonResponse({
+          ok: true,
+          mode: sharedProvider.name,
+          label: sharedProvider.label,
+          multiUser: true,
+          runtime: 'worker',
+          inviteRequired: Boolean(String(env.INVITE_CODE || '').trim()),
+        });
+      }
+
+      if (pathname === '/api/app/version' && method === 'GET') {
+        return jsonResponse({
+          ok: true,
+          versionCode: APP_VERSION.versionCode,
+          versionName: APP_VERSION.versionName,
+          notes: APP_VERSION.notes,
+          releasedAt: APP_VERSION.releasedAt,
+          apkUrl: new URL(APP_VERSION.apkPath, url.origin).toString(),
+        });
+      }
+
+      if (pathname === '/api/auth/me' && method === 'GET') {
+        const auth = await currentAuth();
+        if (!auth) return jsonResponse({ ok: false, authenticated: false, error: '请先登录' }, 401);
+        return jsonResponse({
+          ok: true,
+          authenticated: true,
+          user: { id: auth.user.id, username: auth.user.username },
+          runtime: 'worker',
+        });
+      }
+
+      if (pathname === '/api/auth/register' && method === 'POST') {
+        await limit([['registerIp', await getIpHash()]]);
+        const body = await readJson(request, AUTH_BODY_LIMIT);
+        const username = validateUsername(body.username);
+        const password = validatePassword(body.password);
+        const expectedInvite = String(env.INVITE_CODE || '').trim();
+        if (expectedInvite) {
+          const providedInvite = typeof body.inviteCode === 'string' ? body.inviteCode.trim() : '';
+          if (!safeEqualString(providedInvite, expectedInvite)) {
+            return jsonResponse({ error: '邀请码不正确' }, 403);
+          }
+        }
+        if (await userStore.findUserByUsername(username)) {
+          const err = new Error('这个用户名已经被注册了');
+          err.code = 'USERNAME_TAKEN';
+          throw err;
+        }
+        const passwordHash = await hashPassword(password);
+        const user = await userStore.createUser({ username, passwordHash });
+        const token = await startSession(user);
+        const { app } = createRuntimeApp(env, null);
+        return jsonResponse(
+          {
+            ok: true,
+            user: { id: user.id, username: user.username },
+            state: app.snapshot(),
+            runtime: 'worker',
+          },
+          200,
+          { 'Set-Cookie': sessionCookie(token) },
+        );
+      }
+
+      if (pathname === '/api/auth/login' && method === 'POST') {
+        await limit([['loginIp', await getIpHash()]]);
+        const body = await readJson(request, AUTH_BODY_LIMIT);
+        if (typeof body.username !== 'string' || typeof body.password !== 'string') {
+          return jsonResponse({ error: '用户名或密码不正确' }, 401);
+        }
+        const username = normalizeUsername(body.username);
+        await limit([['loginAccount', username || 'unknown']]);
+        const password = body.password;
+        const user = await userStore.findUserByUsername(username);
+        const valid = user ? await verifyPassword(password, user.passwordHash) : await verifyPasswordDummy(password);
+        if (!valid) {
+          return jsonResponse({ error: '用户名或密码不正确' }, 401);
+        }
+        await userStore.touchLogin(user.id);
+        const token = await startSession(user);
+        const initialState = await userStore.loadUserState(user.id);
+        const { app } = createRuntimeApp(env, initialState);
+        return jsonResponse(
+          {
+            ok: true,
+            user: { id: user.id, username: user.username },
+            state: app.snapshot(),
+            runtime: 'worker',
+          },
+          200,
+          { 'Set-Cookie': sessionCookie(token) },
+        );
+      }
+
+      if (pathname === '/api/auth/logout' && method === 'POST') {
+        const auth = await currentAuth();
+        if (auth) await userStore.deleteSession(auth.tokenHash);
+        return jsonResponse({ ok: true }, 200, { 'Set-Cookie': clearSessionCookie() });
+      }
+
+      // ---------- 以下 API 均需登录 ----------
+      if (!pathname.startsWith('/api/')) return jsonResponse({ error: '接口不存在' }, 404);
+      const auth = await currentAuth();
+      if (!auth) return jsonResponse({ error: '请先登录' }, 401);
+      const userId = auth.user.id;
+
+      if (pathname === '/api/stream' && method === 'GET') {
+        // Worker 无状态，云端由前端轮询 /api/events；保留接口给出明确提示
+        return jsonResponse({ ok: false, error: '云端版本请使用 /api/events 轮询', runtime: 'worker' }, 410);
+      }
+
+      if (pathname === '/api/events' && method === 'GET') {
+        const since = Math.max(0, Math.floor(Number(url.searchParams.get('since') || 0) || 0));
+        const initialState = await userStore.loadUserState(userId);
+        if (!initialState) {
+          const { app } = createRuntimeApp(env, null);
+          const snap = app.snapshot();
+          return jsonResponse({ ok: true, events: [], activeChatting: false, activeRoomId: snap.activeRoomId });
+        }
+        const { app } = createRuntimeApp(env, initialState);
+        const snapshot = app.snapshot();
+        return jsonResponse({
+          ok: true,
+          events: app.journal.since(since),
+          activeChatting: snapshot.activeChatting,
+          activeRoomId: snapshot.activeRoomId,
+        });
+      }
+
+      if (pathname === '/api/state' && method === 'GET') {
+        const initialState = await userStore.loadUserState(userId);
+        const { app } = createRuntimeApp(env, initialState);
+        return jsonResponse(app.snapshot());
+      }
+
+      if (pathname === '/api/onboarding' && method === 'POST') {
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        if (!(await userStore.acquireLock(userId, 60000))) {
+          return jsonResponse({ error: '宠物正在忙，等它忙完再试' }, 409);
+        }
+        try {
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          const state = app.completeOnboarding(body);
+          await userStore.saveUserState(userId, app.serialize());
+          return jsonResponse({ ok: true, state });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
+      if (pathname === '/api/settings/pet' && method === 'POST') {
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        if (!(await userStore.acquireLock(userId, 60000))) {
+          return jsonResponse({ error: '宠物正在忙，等它忙完再试' }, 409);
+        }
+        try {
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          const state = app.updatePetProfile(body);
+          await userStore.saveUserState(userId, app.serialize());
+          return jsonResponse({ ok: true, state });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
+      if (pathname === '/api/chat' && method === 'POST') {
+        await limit([['chatUser', userId], ['chatIp', await getIpHash()]]);
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        if (!(await userStore.acquireLock(userId, 120000))) {
+          return jsonResponse({ error: '房间正在聊天中，等它们聊完再和宠物说话吧' }, 409);
+        }
+        try {
+          const chatLimit = Number(env.CHAT_DAILY_LIMIT || 80);
+          if (!(await userStore.consumeQuota(userId, 'chatCount', chatLimit))) {
+            return jsonResponse({ error: '今天的聊天额度用完了，明天再来吧' }, 429);
+          }
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          const result = await app.chat(body.text);
+          await userStore.saveUserState(userId, app.serialize());
+          return jsonResponse({ ok: true, ...result });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
+      if (pathname === '/api/proposals' && method === 'GET') {
+        const initialState = await userStore.loadUserState(userId);
+        const { app } = createRuntimeApp(env, initialState);
+        return jsonResponse({ ok: true, proposals: app.skills.proposals });
+      }
+
+      const decisionMatch = pathname.match(/^\/api\/proposals\/([^/]+)\/decision$/);
+      if (decisionMatch && method === 'POST') {
+        if (decisionMatch[1].length > 80) return jsonResponse({ error: '申请不存在' }, 404);
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        if (!(await userStore.acquireLock(userId, 60000))) {
+          return jsonResponse({ error: '宠物正在忙，等它忙完再试' }, 409);
+        }
+        try {
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          const proposal = app.decideProposal(decisionMatch[1], Boolean(body.approve));
+          if (!proposal) return jsonResponse({ error: '申请不存在' }, 404);
+          await userStore.saveUserState(userId, app.serialize());
+          return jsonResponse({ ok: true, proposal });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
+      if (pathname === '/api/rooms/search' && method === 'GET') {
+        await limit([['searchUser', userId], ['searchIp', await getIpHash()]]);
+        const q = url.searchParams.get('q') || '';
+        if (countChars(q) > LIMITS.SEARCH_QUERY_MAX_CHARS) {
+          return jsonResponse({ error: '搜索词太长了' }, 400);
+        }
+        const records = await userStore.listOtherStates(userId, 80);
+        const results = searchDirectory(records, q, { excludeUserId: userId });
+        return jsonResponse({ ok: true, results });
+      }
+
+      const visitMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/visit$/);
+      if (visitMatch && method === 'POST') {
+        const roomId = visitMatch[1];
+        if (typeof roomId !== 'string' || roomId.length > LIMITS.ROOM_ID_MAX_CHARS) {
+          return jsonResponse({ error: '房间不存在' }, 404);
+        }
+        if (!String(roomId).startsWith('ext:')) {
+          return jsonResponse({ error: '请从串门搜索里选择别人公开的房间' }, 400);
+        }
+        const parsed = validHostRoomId(roomId);
+        if (!parsed || parsed.hostUserId === userId) {
+          return jsonResponse({ error: '房间不存在' }, 404);
+        }
+        await limit([['visitUser', userId], ['visitIp', await getIpHash()]]);
+        const hostUserId = parsed.hostUserId;
+        if (!(await userStore.acquireLock(userId, 180000))) {
+          return jsonResponse({ error: '房间正在聊天中，等它们聊完再来吧' }, 409);
+        }
+        try {
+          const [initialState, hostState] = await Promise.all([
+            userStore.loadUserState(userId),
+            userStore.loadUserState(hostUserId),
+          ]);
+          if (!initialState || initialState.onboarded !== true) {
+            return jsonResponse({ error: '请先完成宠物配置' }, 400);
+          }
+          const host = extractHostRoom(hostState);
+          if (!host) return jsonResponse({ error: '对方的房间暂时不接待访客' }, 404);
+          const room = (initialState?.rooms || []).find((r) => r.id === roomId);
+          if (room && room.status === 'chatting') {
+            return jsonResponse({ error: '房间正在聊天中，等它们聊完再来吧' }, 409);
+          }
+          const roomLimit = Number(env.ROOM_DAILY_LIMIT || 12);
+          if (!(await userStore.consumeQuota(userId, 'roomTurns', roomLimit))) {
+            return jsonResponse({ error: '今天的串门额度用完了，明天再来吧' }, 429);
+          }
+          await userStore.clearControl(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          // 把对方公开的房间名片与房主 AI 快照注入当前用户运行时
+          app.upsertRemoteRoom({ hostUserId, hostAgent: host.hostAgent, hostRoom: host.hostRoom });
+          const persister = createPersister(userStore, userId);
+          app.journal.subscribe(() => {
+            persister.queue(app.serialize());
+          });
+          const startTs = Date.now();
+          const result = await app.visit(roomId, app.ownerAgentId);
+          let done = false;
+          const donePromise = Promise.resolve(result.done).then(() => {
+            done = true;
+          });
+          while (!done) {
+            await Promise.race([donePromise, sleep(450)]);
+            if (done) break;
+            const control = await userStore.getControl(userId).catch(() => null);
+            if (control && control.ts >= startTs && control.roomId === roomId) {
+              if (control.action === 'recall') app.recall(roomId, app.ownerAgentId);
+              if (control.action === 'finish') app.finish(roomId);
+              await userStore.clearControl(userId).catch(() => {});
+            }
+          }
+          await donePromise;
+          await persister.queue(app.serialize());
+          await persister.wait();
+          if (persister.error()) throw persister.error();
+          return jsonResponse({ ok: true, roomId: result.roomId, roomName: result.roomName });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
+      const recallMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/recall$/);
+      if (recallMatch && method === 'POST') {
+        if (recallMatch[1].length > LIMITS.ROOM_ID_MAX_CHARS) return jsonResponse({ error: '房间不存在' }, 404);
+        await userStore.setControl(userId, {
+          action: 'recall',
+          roomId: recallMatch[1],
+          agentId: null,
+          ts: Date.now(),
+        });
+        return jsonResponse({ ok: true });
+      }
+
+      const finishMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/finish$/);
+      if (finishMatch && method === 'POST') {
+        if (finishMatch[1].length > LIMITS.ROOM_ID_MAX_CHARS) return jsonResponse({ error: '房间不存在' }, 404);
+        await userStore.setControl(userId, {
+          action: 'finish',
+          roomId: finishMatch[1],
+          ts: Date.now(),
+        });
+        return jsonResponse({ ok: true });
+      }
+
+      if (pathname === '/api/reset' && method === 'POST') {
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        if (!(await userStore.acquireLock(userId, 60000))) {
+          return jsonResponse({ error: '宠物正在忙，等它忙完再试' }, 409);
+        }
+        try {
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          await app.reset();
+          await userStore.saveUserState(userId, app.serialize());
+          await userStore.clearControl(userId).catch(() => {});
+          return jsonResponse({ ok: true });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
+      return jsonResponse({ error: '接口不存在' }, 404);
+    } catch (err) {
+      const status = statusForError(err);
+      if (status >= 500) console.error('Worker error:', err && err.stack ? err.stack : err);
+      const headers = err && err.retryAfter ? { 'Retry-After': String(err.retryAfter) } : {};
+      return jsonResponse({ error: publicErrorMessage(err, status) }, status, headers);
+    }
+  },
+};

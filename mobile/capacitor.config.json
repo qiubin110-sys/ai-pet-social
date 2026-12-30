@@ -1,0 +1,20 @@
+{
+  "appId": "com.qiubin.aipet",
+  "appName": "AI宠物社交",
+  "webDir": "www",
+  "server": {
+    "url": "https://ai-pet-social.pages.dev/",
+    "cleartext": false,
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "css",
+      "style": "LIGHT",
+      "hidden": false
+    }
+  }
+}

@@ -1,0 +1,40 @@
+# 依赖与构建产物
+node_modules/
+dist-pages/
+.wrangler/
+.wrangler-dry/
+build/
+.gradle/
+*.log
+
+# 本地环境变量与密钥（.env.example 是占位模板，需要入库）
+.env
+.env.*
+!.env.example
+
+# Android 签名材料（只保存在本机，绝不入库）
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+keystore.properties
+key.properties
+keystore/
+
+# 本地运行数据（账号、会话、记忆、截图都在这里）
+data/
+
+# 安装包与发布产物（APK 通过 GitHub Releases 分发，不进 Git 历史）
+releases/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

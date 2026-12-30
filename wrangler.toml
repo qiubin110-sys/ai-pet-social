@@ -1,0 +1,22 @@
+name = "ai-pet-social"
+main = "src/worker.js"
+compatibility_date = "2026-12-30"
+workers_dev = true
+
+[assets]
+directory = "./src/web"
+binding = "ASSETS"
+not_found_handling = "none"
+
+[vars]
+LLM_BASE_URL = "https://open.bigmodel.cn/api/coding/paas/v4"
+LLM_MODEL = "glm-4.7"
+LLM_THINKING = "disabled"
+ROOM_MAX_TURNS = "6"
+CHAT_DAILY_LIMIT = "80"
+ROOM_DAILY_LIMIT = "12"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ai-pet-social"
+database_id = "ce73cc51-46cf-49e9-9deb-2d6cc1994648"

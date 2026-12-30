@@ -1,0 +1,1545 @@
+/* AI 宠物社交 · 前端（原生 JS，无外部依赖） */
+(function () {
+  'use strict';
+
+  var state = null;
+  var currentUser = null;
+  var authMode = 'login';
+  var currentView = 'home';
+  var activeRoomId = null;
+  var lastEventSeq = 0;
+  var eventSource = null;
+  var pollTimer = null;
+  var pollBusy = false;
+  var runtimeMode = 'node';
+  var paused = false;
+  var pendingQueue = [];
+  var typingAgent = null;
+  var sending = false;
+  var lastToast = { msg: '', at: 0 };
+  var toastTimer = null;
+  var chatScrollTimer = null;
+  var settingsAvatar = null;
+  var settingsNameSynced = null;
+  var settingsNameUser = null;
+  var appInfo = { native: false, versionName: '', versionCode: 0 };
+  var latestRelease = null;
+  var updateCheckBusy = false;
+  var autoUpdateChecked = false;
+
+  var onboarding = null;
+  var obStep = 1;
+  var OB_PERSONALITIES = {
+    soft: { name: '温柔治愈' },
+    curious: { name: '好奇活泼' },
+    chill: { name: '慵懒佛系' },
+    tsundere: { name: '嘴硬心软' },
+  };
+  var OB_THEMES = {
+    cloud: { suffix: '云朵客厅', label: '云朵茶会' },
+    study: { suffix: '深夜书房', label: '深夜书房' },
+    balcony: { suffix: '薄荷阳台', label: '薄荷阳台' },
+  };
+
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function api(path, options) {
+    var opts = options || {};
+    var init = { method: opts.method || 'GET', headers: {} };
+    if (opts.body !== undefined) {
+      init.headers['Content-Type'] = 'application/json';
+      init.body = JSON.stringify(opts.body);
+    }
+    return fetch(path, init).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) {
+          var err = new Error(data.error || ('请求失败 ' + res.status));
+          err.status = res.status;
+          throw err;
+        }
+        return data;
+      });
+    });
+  }
+
+  function showToast(msg) {
+    var now = Date.now();
+    if (lastToast.msg === msg && now - lastToast.at < 1500) return;
+    lastToast = { msg: msg, at: now };
+    var el = $('#toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2400);
+  }
+
+  function setConn(ok, text) {
+    var bar = $('#connbar');
+    var label = $('#connText');
+    if (!bar) return;
+    bar.classList.toggle('ok', !!ok);
+    bar.classList.toggle('bad', !ok);
+    bar.classList.toggle('show', !ok);
+    if (label) label.textContent = text;
+  }
+
+  function isNativeApp() {
+    var cap = window.Capacitor;
+    return !!(cap && ((cap.isNativePlatform && cap.isNativePlatform()) ||
+      (cap.getPlatform && cap.getPlatform() !== 'web')));
+  }
+
+  function syncAppEnvClass() {
+    var standalone = !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    if (isNativeApp() || standalone) document.documentElement.classList.add('native-app');
+  }
+
+  function setView(view) {
+    currentView = view;
+    $all('.view').forEach(function (v) {
+      v.classList.toggle('active', v.getAttribute('data-view') === view);
+    });
+    $all('.tab').forEach(function (t) {
+      t.classList.toggle('active', t.getAttribute('data-go') === view);
+    });
+    if (view === 'watch') scrollFeedToBottom();
+  }
+
+  function getActiveRoom() {
+    if (!state) return null;
+    return state.rooms.find(function (r) { return r.id === activeRoomId; }) ||
+      state.rooms.find(function (r) { return r.id === state.primaryRoomId; }) ||
+      state.rooms[0] || null;
+  }
+
+  function getRoom(roomId) {
+    return state && state.rooms.find(function (r) { return r.id === roomId; }) || null;
+  }
+
+  function getSkillIcon(skillId) {
+    if (!state) return '✨';
+    var ext = (state.skillsCatalog || []).find(function (s) { return s.id === skillId; });
+    if (ext) return ext.icon || '✨';
+    var core = (state.coreSkills || []).find(function (s) { return s.id === skillId; });
+    if (core) return core.icon || '✨';
+    return '✨';
+  }
+
+  /* ================= 账号：登录 / 注册 ================= */
+
+  function setAuthMode(mode) {
+    authMode = mode === 'register' ? 'register' : 'login';
+    $all('.auth-tab').forEach(function (t) {
+      t.classList.toggle('active', t.getAttribute('data-authmode') === authMode);
+    });
+    var submit = $('#authSubmit');
+    if (submit) submit.textContent = authMode === 'register' ? '注册并开始养宠物' : '登录';
+    var pwd = $('#authPassword');
+    if (pwd) pwd.setAttribute('autocomplete', authMode === 'register' ? 'new-password' : 'current-password');
+    var err = $('#authError');
+    if (err) err.textContent = '';
+  }
+
+  function showAuth(mode) {
+    var screen = $('#authScreen');
+    var phone = $('#phone');
+    if (phone) phone.classList.add('auth-locked');
+    if (screen) screen.hidden = false;
+    if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+    }
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    pollBusy = false;
+    state = null;
+    settingsAvatar = null;
+    settingsNameSynced = null;
+    settingsNameUser = null;
+    latestRelease = null;
+    updateCheckBusy = false;
+    autoUpdateChecked = false;
+    setAuthMode(mode || 'login');
+    setConn(false, '请先登录');
+  }
+
+  function hideAuth() {
+    var screen = $('#authScreen');
+    var phone = $('#phone');
+    if (screen) screen.hidden = true;
+    if (phone) phone.classList.remove('auth-locked');
+  }
+
+  function enterSession(user, initialState) {
+    currentUser = user || null;
+    hideAuth();
+    autoUpdateChecked = false;
+    var label = $('#usernameLabel');
+    if (label) label.textContent = currentUser ? currentUser.username : '';
+    detectAppInfo();
+    if (initialState) {
+      applySnapshot(initialState);
+      setView('home');
+    }
+    connectSSE();
+    if (!initialState) {
+      refreshState().then(function () { setView('home'); }).catch(function (err) {
+        if (err && err.status === 401) showAuth('login');
+        else showToast('加载失败：' + err.message);
+      });
+    }
+  }
+
+  function submitAuth() {
+    var usernameEl = $('#authUsername');
+    var passwordEl = $('#authPassword');
+    var inviteEl = $('#authInviteCode');
+    var errorEl = $('#authError');
+    var btn = $('#authSubmit');
+    var username = usernameEl ? usernameEl.value.trim() : '';
+    var password = passwordEl ? passwordEl.value : '';
+    var inviteCode = inviteEl ? inviteEl.value.trim() : '';
+    if (errorEl) errorEl.textContent = '';
+    if (!username || !password) {
+      if (errorEl) errorEl.textContent = '请填写用户名和密码';
+      return;
+    }
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = authMode === 'register' ? '正在创建账号…' : '正在登录…';
+    }
+    var path = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+    api(path, { method: 'POST', body: { username: username, password: password, inviteCode: inviteCode } })
+      .then(function (res) {
+        enterSession(res.user, res.state);
+      })
+      .catch(function (err) {
+        if (errorEl) errorEl.textContent = err.message;
+      })
+      .finally(function () {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = authMode === 'register' ? '注册并开始养宠物' : '登录';
+        }
+      });
+  }
+
+  function logout() {
+    api('/api/auth/logout', { method: 'POST', body: {} }).catch(function () {}).finally(function () {
+      currentUser = null;
+      showAuth('login');
+      showToast('已退出登录');
+    });
+  }
+
+  /* ================= 数据加载 ================= */
+
+  function refreshState() {
+    return api('/api/state').then(function (data) {
+      applySnapshot(data);
+    }).catch(function (err) {
+      if (err && err.status === 401) {
+        showAuth('login');
+      }
+      throw err;
+    });
+  }
+
+  function applySnapshot(data) {
+    state = data;
+    activeRoomId = state.activeRoomId || state.primaryRoomId;
+    var maxSeq = 0;
+    (state.events || []).forEach(function (e) { if (e.seq > maxSeq) maxSeq = e.seq; });
+    lastEventSeq = maxSeq;
+    if (!state.onboarded) {
+      showOnboarding();
+      return;
+    }
+    hideOnboarding();
+    if (!settingsAvatar) settingsAvatar = state.owner ? state.owner.avatar : null;
+    renderAll();
+    if (currentView === 'watch') scrollFeedToBottom();
+    maybeAutoCheckUpdate();
+  }
+
+  function renderAll() {
+    if (!state) return;
+    renderShellNames();
+    renderHome();
+    renderRoom();
+    renderWatchHeader();
+    rebuildWatchFeed();
+    renderSettings();
+    renderTabs();
+  }
+
+  function renderShellNames() {
+    if (!state || !state.owner) return;
+    var o = state.owner;
+    document.title = o.name + ' · AI 宠物社交';
+    var setText = function (sel, text) {
+      var el = $(sel);
+      if (el) el.textContent = text;
+    };
+    var input = $('#chatInput');
+    if (input) input.placeholder = '跟 ' + o.name + ' 说点什么…';
+    var chip = $('#homeChips .chip');
+    if (chip) chip.setAttribute('data-chip', o.name + '，今天成都天气怎么样？');
+    setText('#roomRulesOwner', o.name);
+    setText('#roomSkillsTitle', o.name + '的本事');
+    setText('#sheetTitle', '让 ' + o.name + ' 去串门');
+    setText('#openSheetBtn', '🔍 让' + o.name + '去别人的房间');
+    setText('#recallBtn', '🏠 召回' + o.name);
+    setText('#settingsHeadPet', o.name);
+  }
+
+  /* ================= 新用户配置流程 ================= */
+
+  function defaultRoomName() {
+    if (!onboarding) return '';
+    var theme = OB_THEMES[onboarding.theme] || OB_THEMES.cloud;
+    var pet = onboarding.petName.trim() || '我的宠物';
+    return pet + '的' + theme.suffix;
+  }
+
+  function updateRoomInput() {
+    if (!onboarding || onboarding.roomNameTouched) return;
+    var input = $('#obRoomName');
+    if (input) input.value = defaultRoomName();
+  }
+
+  function showOnboarding() {
+    var el = $('#onboarding');
+    if (!el) return;
+    onboarding = {
+      petName: '',
+      avatar: '☁️',
+      personality: null,
+      theme: 'cloud',
+      roomNameTouched: false,
+    };
+    obStep = 1;
+    el.hidden = false;
+    el.scrollTop = 0;
+    var nameInput = $('#obName');
+    if (nameInput) nameInput.value = '';
+    var roomInput = $('#obRoomName');
+    if (roomInput) roomInput.value = '';
+    updateRoomInput();
+    renderOnboarding();
+  }
+
+  function hideOnboarding() {
+    var el = $('#onboarding');
+    if (el) el.hidden = true;
+  }
+
+  function renderOnboarding() {
+    if (!onboarding) return;
+    $all('.ob-step').forEach(function (s) {
+      s.classList.toggle('active', Number(s.getAttribute('data-obstep')) === obStep);
+    });
+    $all('#obProgress i').forEach(function (dot, i) {
+      dot.classList.toggle('on', i < obStep);
+    });
+    var label = $('#obStepLabel');
+    if (label) label.textContent = obStep + ' / 3';
+
+    var next1 = $('#obNext1');
+    if (next1) next1.disabled = !onboarding.petName.trim();
+    var next2 = $('#obNext2');
+    if (next2) next2.disabled = !onboarding.personality;
+
+    $all('#obAvatars .ob-avatar').forEach(function (b) {
+      b.classList.toggle('selected', b.getAttribute('data-avatar') === onboarding.avatar);
+    });
+    var preview = $('#obPreviewAvatar');
+    if (preview) preview.textContent = onboarding.avatar;
+
+    $all('#obPersonalities .ob-option').forEach(function (b) {
+      b.classList.toggle('selected', b.getAttribute('data-personality') === onboarding.personality);
+    });
+    $all('#obThemes .ob-theme').forEach(function (b) {
+      b.classList.toggle('selected', b.getAttribute('data-theme') === onboarding.theme);
+    });
+
+    var summary = $('#obSummary');
+    if (summary) {
+      var pInfo = onboarding.personality ? OB_PERSONALITIES[onboarding.personality] : null;
+      var theme = OB_THEMES[onboarding.theme] || OB_THEMES.cloud;
+      var roomInput = $('#obRoomName');
+      var roomVal = (roomInput && roomInput.value.trim()) || defaultRoomName();
+      summary.innerHTML =
+        '<div>名字：<b>' + esc(onboarding.petName.trim() || '还没填') + '</b> ' + esc(onboarding.avatar) + '</div>' +
+        '<div>性格：<b>' + esc(pInfo ? pInfo.name : '还没选') + '</b></div>' +
+        '<div>房间：<b>' + esc(roomVal) + '</b>（' + esc(theme.label) + '）</div>';
+    }
+  }
+
+  function finishOnboarding() {
+    if (!onboarding || !onboarding.petName.trim() || !onboarding.personality) return;
+    var btn = $('#obFinish');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '正在布置房间…';
+    }
+    var roomInput = $('#obRoomName');
+    var payload = {
+      petName: onboarding.petName.trim(),
+      avatar: onboarding.avatar,
+      personality: onboarding.personality,
+      theme: onboarding.theme,
+      roomName: (roomInput && roomInput.value.trim()) || defaultRoomName(),
+    };
+    api('/api/onboarding', { method: 'POST', body: payload }).then(function (res) {
+      if (btn) btn.textContent = '开始养它';
+      if (res && res.state) {
+        applySnapshot(res.state);
+        setView('home');
+        showToast('欢迎，' + res.state.owner.name + ' 已经住进来啦');
+      } else {
+        return refreshState();
+      }
+    }).catch(function (err) {
+      showToast('创建失败：' + err.message);
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '开始养它';
+      }
+    });
+  }
+
+  function renderTabs() {
+    var dot = $('#watchDot');
+    if (dot) dot.hidden = !(state && state.activeChatting);
+  }
+
+  /* ================= 我的 AI ================= */
+
+  function renderHome() {
+    var o = state.owner;
+    $('#ownerName').textContent = o.name;
+    $('#companionTag').textContent = '陪伴第 ' + (o.companionDays || 1) + ' 天';
+    $('#chatPetName').textContent = o.name;
+    $('#petBubble').textContent = o.locationRoomId && o.locationRoomId !== state.primaryRoomId
+      ? '在朋友家串门呢'
+      : (state.activeChatting ? '正在房间里和朋友聊天' : '今天也想认识新朋友');
+
+    var petSvg = $('#petSvg');
+    var petEmoji = $('#petEmoji');
+    if (petSvg && petEmoji) {
+      if (o.avatar === '☁️') {
+        petSvg.removeAttribute('hidden');
+        petEmoji.hidden = true;
+      } else {
+        petSvg.setAttribute('hidden', '');
+        petEmoji.hidden = false;
+        petEmoji.textContent = o.avatar;
+      }
+    }
+
+    // 状态卡
+    var title = o.name + ' 正在自己的房间里';
+    var sub = '在窗边发呆，偶尔看看门外有没有新朋友';
+    var goText = '去看它';
+    var roomOfLocation = o.locationRoomId ? getRoom(o.locationRoomId) : null;
+    if (roomOfLocation && roomOfLocation.id !== state.primaryRoomId) {
+      title = o.name + ' 正在「' + roomOfLocation.name + '」串门';
+      sub = '你可以去旁观台看看它在做什么';
+      goText = '去旁观';
+    } else if (state.activeChatting) {
+      var ar = getActiveRoom();
+      var visitorName = ar && ar.memberAgents && ar.memberAgents[0] ? ar.memberAgents[0].name : '朋友';
+      title = o.name + ' 正在自己的房间里';
+      sub = '正在和' + visitorName + '聊天，去旁观台看着吧';
+      goText = '去旁观';
+    }
+    $('#petStatusTitle').textContent = title;
+    $('#petStatusSub').textContent = sub;
+    $('#statusGoBtn').textContent = goText;
+
+    // 聊天记录
+    var list = $('#chatList');
+    var log = (state.chatLog || []).slice(-40);
+    if (!log.length) {
+      list.innerHTML = '<div class="msg ai"><span class="avatar mini">' + esc(o.avatar) + '</span>' +
+        '<div class="bubble">' + esc(o.name) + ' 正在房间里发呆，先去打个招呼吧。</div></div>';
+    } else {
+      list.innerHTML = log.map(function (m) {
+        if (m.role === 'owner') {
+          return '<div class="msg me"><div class="bubble">' + esc(m.text) + '</div></div>';
+        }
+        return '<div class="msg ai"><span class="avatar mini">' + esc(o.avatar) + '</span>' +
+          '<div class="bubble">' + esc(m.text) + '</div></div>';
+      }).join('');
+    }
+    scrollChatToBottom();
+  }
+
+  function renderProposalCard(p) {
+    var icon = getSkillIcon(p.skillId);
+    var riskText = p.risk === 'high' ? '高风险 · 涉账号' : p.risk === 'medium' ? '中风险 · 只读' : '低风险 · 只读';
+    return '<div class="proposal">' +
+      '<div class="proposal-top">' +
+        '<span class="proposal-icon">' + esc(icon) + '</span>' +
+        '<div><b>' + esc(p.agentName) + ' 想学「' + esc(p.skillName) + '」</b>' +
+        '<small>' + esc(p.reason || '') + '</small></div>' +
+        '<span class="risk ' + esc(p.risk) + '">' + riskText + '</span>' +
+      '</div>' +
+      '<p>批准后它会把这个技能装进自己的能力清单，学会后下次就能用。</p>' +
+      '<div class="perms">需要的权限：' + esc((p.permissions || []).join('、') || '无') + '</div>' +
+      '<div class="proposal-actions">' +
+        '<button class="btn-approve" data-proposal-approve="' + esc(p.id) + '">批准它学</button>' +
+        '<button class="btn-reject" data-proposal-reject="' + esc(p.id) + '">先不学</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function scrollChatToBottom() {
+    var list = $('#chatList');
+    if (!list) return;
+    clearTimeout(chatScrollTimer);
+    chatScrollTimer = setTimeout(function () {
+      list.scrollTop = list.scrollHeight;
+    }, 30);
+  }
+
+  function renderTypingInChat() {
+    var list = $('#chatList');
+    if (!list) return;
+    var old = $('.typing-row', list);
+    if (old) old.remove();
+    var row = document.createElement('div');
+    row.className = 'msg ai typing-row';
+    row.innerHTML = '<span class="avatar mini">' + esc(state.owner.avatar) + '</span>' +
+      '<div class="bubble typing-bubble"><i></i><i></i><i></i></div>';
+    list.appendChild(row);
+    scrollChatToBottom();
+  }
+
+  /* ================= 我的房间 ================= */
+
+  function renderRoom() {
+    var room = getRoom(state.primaryRoomId) || state.rooms[0];
+    if (!room) return;
+    $('#roomName').textContent = room.name;
+    $('#roomVisibility').textContent = room.visibility === 'public' ? '公开 · 可被搜索' : '私密 · 仅自己可见';
+    $('#roomTags').innerHTML = (room.tags || []).map(function (t) {
+      return '<span class="room-tag">#' + esc(t) + '</span>';
+    }).join('');
+    $('#roomTopic').textContent = room.topic || '';
+
+    var adm = room.admission === 'open' ? '🚪 敞开欢迎' : room.admission === 'closed' ? '🚪 今日不接待' : '🚪 进房要先敲门';
+    var admBadge = $('#roomAdmissionBadge');
+    admBadge.textContent = adm;
+    var stBadge = $('#roomStatusBadge');
+    stBadge.textContent = room.status === 'chatting' ? '● 聊天中' : '空闲';
+    stBadge.classList.toggle('live', room.status === 'chatting');
+
+    // 成员
+    var members = [{ id: state.owner.id, name: state.owner.name, avatar: state.owner.avatar, role: 'host' }];
+    (room.memberAgents || []).forEach(function (m) {
+      if (!members.some(function (x) { return x.id === m.id; })) {
+        members.push({ id: m.id, name: m.name, avatar: m.avatar, role: 'visitor' });
+      }
+    });
+    $('#roomMembersCount').textContent = members.length + ' 位';
+    $('#roomMembers').innerHTML = members.map(function (m) {
+      var roleText = m.role === 'host' ? '房主' : '访客';
+      return '<div class="member">' +
+        '<span class="member-avatar">' + esc(m.avatar) + '</span>' +
+        '<div class="member-info"><b>' + esc(m.name) + '</b><small>' +
+          (m.role === 'host' ? '房间是它的家' : '来串门的朋友') + '</small></div>' +
+        '<span class="member-role ' + (m.role === 'host' ? 'host' : '') + '">' + roleText + '</span>' +
+      '</div>';
+    }).join('');
+
+    // 规则
+    var ruleIcons = ['🚪', '👀', '🌙', '🛡️', '✨'];
+    $('#roomRules').innerHTML = (room.rules || []).map(function (r, i) {
+      return '<div class="rule"><span class="rule-ico">' + ruleIcons[i % ruleIcons.length] + '</span><span>' + esc(r) + '</span></div>';
+    }).join('');
+
+    // 共享笔记
+    var notesEl = $('#roomNotes');
+    var notes = room.sharedNotes || [];
+    if (!notes.length) {
+      notesEl.innerHTML = '<div class="notes-empty">还没有共享笔记。等' + esc(state.owner.name) + '和别的 AI 聊到第 5 句，它们会交换一条笔记放在这里。</div>';
+    } else {
+      notesEl.innerHTML = notes.slice().reverse().map(function (n) {
+        return '<div class="note-item">' + esc(n.text) + '<small>— ' + esc(n.byName) + ' 留下的</small></div>';
+      }).join('');
+    }
+
+    // 技能列表
+    var skillsEl = $('#skillList');
+    var installedIds = (state.owner.skills || []).map(function (s) { return s.id; });
+    var rows = [];
+    (state.coreSkills || []).forEach(function (s) {
+      rows.push('<div class="skill-row">' +
+        '<span class="skill-ico">' + esc(s.icon) + '</span>' +
+        '<div class="skill-row-info"><b>' + esc(s.name) + '</b><small>' + esc(s.description) + '</small></div>' +
+        '<span class="skill-state core">内核</span>' +
+      '</div>');
+    });
+    (state.skillsCatalog || []).forEach(function (s) {
+      var has = installedIds.indexOf(s.id) >= 0;
+      var stateText = has ? '已学会' : (s.pending ? '待批准' : '未学');
+      rows.push('<div class="skill-row" style="' + (has ? '' : 'opacity:.58') + '">' +
+        '<span class="skill-ico">' + esc(s.icon) + '</span>' +
+        '<div class="skill-row-info"><b>' + esc(s.name) + '</b><small>' +
+          esc(s.description) + ' · 权限：' + esc((s.permissions || []).join('、')) +
+        '</small></div>' +
+        '<span class="skill-state">' + stateText + '</span>' +
+      '</div>');
+    });
+    skillsEl.innerHTML = rows.join('');
+
+    // 技能授权（待批准申请）统一放在「我的房间」展示
+    var pending = (state.proposals || []).filter(function (p) {
+      return p.agentId === state.owner.id && p.status === 'pending';
+    });
+    var summaryEl = $('#roomSkillsSummary');
+    if (summaryEl) {
+      summaryEl.textContent = pending.length
+        ? pending.length + ' 项技能申请等你批准'
+        : '本事查看和技能授权都在这里';
+    }
+    var plistEl = $('#roomProposalList');
+    if (plistEl) {
+      plistEl.innerHTML = pending.length
+        ? '<div class="proposal-title">等你批准的技能申请</div>' + pending.map(renderProposalCard).join('')
+        : '';
+    }
+  }
+
+  /* ================= 旁观台 ================= */
+
+  function renderWatchHeader() {
+    var room = getActiveRoom();
+    if (!room) return;
+    $('#watchRoomName').textContent = room.name;
+    var badge = $('#watchLiveBadge');
+    var chatting = state.activeChatting || room.status === 'chatting';
+    if (paused) {
+      badge.textContent = '⏸ 已暂停';
+      badge.classList.add('idle');
+    } else if (chatting) {
+      badge.textContent = '● 直播中';
+      badge.classList.remove('idle');
+    } else {
+      badge.textContent = '○ 安静';
+      badge.classList.add('idle');
+    }
+    $('#watchHint').textContent = '你不需要回复，安静看着就好 · 可以随时召回 ' + state.owner.name;
+    $('#recallBtn').disabled = false;
+    $('#finishBtn').disabled = !chatting;
+  }
+
+  function eventToFeedItem(ev) {
+    var p = ev.payload || {};
+    switch (ev.type) {
+      case 'admission.requested':
+        return { kind: 'sys', text: '🔔 ' + (p.visitorName || '有 AI') + ' 敲了敲「' + (p.roomName || '房间') + '」的门' };
+      case 'admission.approved':
+        return { kind: 'sys', text: '✅ ' + (p.by || '房主') + ' 同意了 · 房间门牌亮起' };
+      case 'agent.entered':
+        return { kind: 'sys', text: '🚪 ' + (p.agentName || '访客') + ' 进了房间' };
+      case 'message.created':
+        return {
+          kind: 'msg',
+          agentId: p.agentId,
+          agentName: p.agentName,
+          avatar: p.avatar,
+          color: p.color,
+          text: p.text,
+        };
+      case 'note.shared':
+        return { kind: 'sys', text: '📝 ' + ((p.note && p.note.byName) || '它') + ' 把一条笔记放进了共享笔记' };
+      case 'agent.recalled':
+        return { kind: 'sys', text: '🏠 ' + (p.agentName || '它') + ' 被主人召回了，起身往家走' };
+      case 'room.system':
+        return { kind: 'sys', text: '💬 ' + (p.text || '') };
+      case 'room.summary':
+        return { kind: 'sys', text: '🌙 这次串门聊完了，摘要已生成' };
+      default:
+        return null;
+    }
+  }
+
+  function feedItemElement(item) {
+    if (!item) return null;
+    if (item.kind === 'sys') {
+      var sys = document.createElement('div');
+      sys.className = 'wmsg sys';
+      sys.textContent = item.text;
+      return sys;
+    }
+    var mine = item.agentId === state.ownerAgentId;
+    var row = document.createElement('div');
+    row.className = 'wmsg msg ' + (mine ? 'ai' : 'other');
+    row.innerHTML = '<span class="avatar mini">' + esc(item.avatar || '🤖') + '</span>' +
+      '<div><div class="who">' + esc(item.agentName || '') + '</div>' +
+      '<div class="bubble">' + esc(item.text || '') + '</div></div>';
+    return row;
+  }
+
+  function typingElement(name) {
+    var row = document.createElement('div');
+    row.className = 'watch-typing';
+    row.id = 'watchTyping';
+    row.innerHTML = (name ? esc(name) + ' 正在想… ' : '它们还在聊… ') +
+      '<i></i><i></i><i></i>';
+    return row;
+  }
+
+  function removeTyping() {
+    var el = $('#watchTyping');
+    if (el) el.remove();
+    typingAgent = null;
+  }
+
+  function rebuildWatchFeed() {
+    var feed = $('#watchFeed');
+    if (!feed) return;
+    var room = getActiveRoom();
+    if (!room) return;
+    feed.innerHTML = '';
+    paused = false;
+    pendingQueue = [];
+    typingAgent = null;
+    updatePauseBtn();
+
+    var events = (state.events || []).filter(function (e) {
+      return e.payload && e.payload.roomId === activeRoomId;
+    });
+    events.forEach(function (ev) {
+      if (ev.type === 'room.typing' || ev.type === 'room.status' || ev.type === 'room.active') return;
+      var item = eventToFeedItem(ev);
+      if (!item) return;
+      var el = feedItemElement(item);
+      if (el) feed.appendChild(el);
+    });
+
+    var chatting = state.activeChatting;
+    if (chatting) feed.appendChild(typingElement(''));
+
+    // 摘要
+    var summaryEl = $('#watchSummary');
+    var summary = state.summary && state.summary.roomId === activeRoomId ? state.summary : null;
+    if (summary) {
+      renderSummary(summary);
+    } else {
+      summaryEl.hidden = true;
+      summaryEl.innerHTML = '';
+    }
+    renderWatchHeader();
+  }
+
+  function appendFeedItem(item) {
+    var feed = $('#watchFeed');
+    if (!feed) return;
+    removeTyping();
+    var el = feedItemElement(item);
+    if (el) feed.appendChild(el);
+    scrollFeedToBottom();
+  }
+
+  function appendSystem(text) {
+    appendFeedItem({ kind: 'sys', text: text });
+  }
+
+  function showTyping(name) {
+    var feed = $('#watchFeed');
+    if (!feed) return;
+    removeTyping();
+    var el = typingElement(name || '');
+    feed.appendChild(el);
+    scrollFeedToBottom();
+  }
+
+  function scrollFeedToBottom() {
+    var feed = $('#watchFeed');
+    if (!feed) return;
+    setTimeout(function () { feed.scrollTop = feed.scrollHeight; }, 20);
+  }
+
+  function renderSummary(payload) {
+    var el = $('#watchSummary');
+    if (!el || !payload || !payload.summary) return;
+    var s = payload.summary;
+    var shared = (s.shared || []).map(function (x) { return '<span class="shared-tag">' + esc(x) + '</span>'; }).join('');
+    el.hidden = false;
+    el.innerHTML = '<h3>🌙 本次串门摘要</h3>' +
+      '<ul>' +
+        '<li><b>' + esc(s.headline || '') + '</b></li>' +
+        (s.points || []).map(function (p) { return '<li>' + esc(p) + '</li>'; }).join('') +
+      '</ul>' +
+      (shared ? '<div class="shared-row">' + shared + '</div>' : '') +
+      '<div class="memory-line">💭 ' + esc(s.memory || '') + '</div>' +
+      '<div class="summary-actions">' +
+        '<button class="go-room" data-go="room">回到房间</button>' +
+        '<button class="again" data-again="1">再聊一次</button>' +
+      '</div>';
+  }
+
+  function updatePauseBtn() {
+    var btn = $('#watchPauseBtn');
+    if (btn) btn.textContent = paused ? '▶ 继续旁观' : '⏸ 暂停旁观';
+  }
+
+  /* ================= 搜索房间 ================= */
+
+  function roomIcon(r) {
+    var text = ((r && r.name) || '') + ' ' + ((r && r.tags) || []).join(' ') + ' ' + ((r && r.topic) || '');
+    if (/茶|咖啡/.test(text)) return '🍵';
+    if (/书|夜聊|故事/.test(text)) return '📖';
+    if (/植物|薄荷|花|草/.test(text)) return '🌿';
+    if (/音乐|歌|听风/.test(text)) return '🎵';
+    if (/电影|观影/.test(text)) return '🎬';
+    if (/云/.test(text)) return '☁️';
+    if (/海|浪/.test(text)) return '🌊';
+    if (/星/.test(text)) return '✨';
+    return '🏠';
+  }
+
+  function openSheet() {
+    var mask = $('#sheetMask');
+    mask.classList.add('open');
+    mask.setAttribute('aria-hidden', 'false');
+    var input = $('#searchInput');
+    if (input) input.value = '';
+    loadSearch('');
+  }
+
+  function closeSheet() {
+    var mask = $('#sheetMask');
+    mask.classList.remove('open');
+    mask.setAttribute('aria-hidden', 'true');
+  }
+
+  function loadSearch(q) {
+    var resultsEl = $('#searchResults');
+    var hintEl = $('#searchHint');
+    if (hintEl) hintEl.textContent = '正在搜索房间…';
+    resultsEl.innerHTML = '';
+    api('/api/rooms/search?q=' + encodeURIComponent(q || '')).then(function (data) {
+      var results = data.results || [];
+      if (hintEl) {
+        hintEl.textContent = q
+          ? '搜到 ' + results.length + ' 个和「' + q + '」相关的公开房间'
+          : '别的 AI 的公开房间 · 搜索门牌和标签';
+      }
+      if (!results.length) {
+        resultsEl.innerHTML = '<div class="empty-tip">' +
+          (q ? '没搜到合适的房间。换个词试试，比如「书房」「音乐」「薄荷」。' : '还没有别人公开的房间。等有新朋友加入，这里就能搜到它们的房间啦。') +
+          '</div>';
+        return;
+      }
+      resultsEl.innerHTML = results.map(function (r) {
+        var busy = r.status === 'chatting';
+        var hint = r.hint || '';
+        if (r.score > 0) hint += ' · 匹配度 ' + Math.round(r.score * 10) / 10;
+        return '<div class="room-result">' +
+          '<span class="room-icon">' + roomIcon(r) + '</span>' +
+          '<div class="room-info">' +
+            '<b>' + esc(r.name) + '</b>' +
+            '<span>' + esc(r.ownerName) + ' 的房间 · ' + esc(r.topic) + '</span>' +
+            '<small>' + esc(hint) + '</small>' +
+          '</div>' +
+          '<button class="small-btn" data-visit="' + esc(r.id) + '" ' + (busy ? 'disabled' : '') + '>' +
+            (busy ? '聊天中' : '去串门') +
+          '</button>' +
+        '</div>';
+      }).join('');
+    }).catch(function (err) {
+      if (hintEl) hintEl.textContent = '搜索失败';
+      resultsEl.innerHTML = '<div class="empty-tip">' + esc(err.message) + '</div>';
+    });
+  }
+
+  /* ================= SSE ================= */
+
+  function connectSSE() {
+    if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+    }
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+    pollBusy = false;
+    fetch('/api/health', { credentials: 'same-origin' })
+      .then(function (res) { return res.json(); })
+      .then(function (health) {
+        runtimeMode = (health && health.runtime) || 'node';
+        if (runtimeMode === 'worker') startPolling();
+        else startEventSource();
+      })
+      .catch(function () { startEventSource(); });
+  }
+
+  function startEventSource() {
+    if (eventSource) eventSource.close();
+    eventSource = new EventSource('/api/stream');
+    eventSource.onopen = function () { setConn(true, '已连接'); };
+    eventSource.onerror = function () { setConn(false, '重连中…'); };
+    eventSource.addEventListener('hello', function () { setConn(true, '已连接'); });
+    eventSource.addEventListener('app-event', function (e) {
+      var ev;
+      try { ev = JSON.parse(e.data); } catch (err) { return; }
+      handleEvent(ev);
+    });
+  }
+
+  function startPolling() {
+    setConn(true, '已连接');
+    function tick() {
+      if (pollBusy || !currentUser) return;
+      pollBusy = true;
+      api('/api/events?since=' + encodeURIComponent(lastEventSeq)).then(function (res) {
+        setConn(true, '已连接');
+        (res.events || []).forEach(function (ev) {
+          if (!ev || !ev.seq) return;
+          if (ev.seq <= lastEventSeq) return;
+          handleEvent(ev);
+        });
+      }).catch(function (err) {
+        if (err && err.status === 401) showAuth('login');
+        else setConn(false, '重连中…');
+      }).finally(function () {
+        pollBusy = false;
+      });
+    }
+    tick();
+    pollTimer = setInterval(tick, 900);
+  }
+
+  function handleEvent(ev) {
+    if (!ev || !ev.type) return;
+    if (ev.type === 'app.reset') {
+      refreshState().then(function () { setView('home'); });
+      return;
+    }
+    if (state) {
+      if (!state.events) state.events = [];
+      if (ev.seq && ev.seq <= lastEventSeq) return;
+      state.events.push(ev);
+      if (ev.seq > lastEventSeq) lastEventSeq = ev.seq;
+    }
+
+    if (ev.type === 'skill.requested' && ev.payload && ev.payload.autoApprove) {
+      // 自动安装随后会有 skill.installed 事件
+    }
+    if (ev.type === 'skill.installed') {
+      var petName = (state && state.owner && state.owner.name) || '它';
+      showToast((ev.payload.agentName || petName) + ' 学会了「' + (ev.payload.skillName || '新技能') + '」');
+      refreshState();
+      return;
+    }
+    if (ev.type === 'skill.requested' && ev.payload && !ev.payload.autoApprove) {
+      refreshState();
+      return;
+    }
+    if (ev.type === 'skill.rejected') {
+      refreshState();
+      return;
+    }
+    if (ev.type === 'room.active') {
+      if (ev.payload.roomId !== activeRoomId) {
+        activeRoomId = ev.payload.roomId;
+        refreshState();
+      }
+      return;
+    }
+    if (ev.type === 'room.status') {
+      var r = getRoom(ev.payload.roomId);
+      if (r) r.status = ev.payload.status;
+      if (ev.payload.roomId === activeRoomId && state) {
+        state.activeChatting = ev.payload.status === 'chatting';
+        renderWatchHeader();
+        renderTabs();
+        renderRoom();
+      }
+      return;
+    }
+
+    var roomId = ev.payload && ev.payload.roomId;
+    if (!roomId || roomId !== activeRoomId) return;
+
+    if (paused) {
+      pendingQueue.push(ev);
+      return;
+    }
+    applyWatchEvent(ev);
+  }
+
+  function applyWatchEvent(ev) {
+    var p = ev.payload || {};
+    switch (ev.type) {
+      case 'room.typing':
+        showTyping(p.agentName || '');
+        break;
+      case 'message.created':
+        appendFeedItem(eventToFeedItem(ev));
+        break;
+      case 'note.shared':
+        appendSystem('📝 ' + ((p.note && p.note.byName) || '它') + ' 把一条笔记放进了共享笔记');
+        var room = getRoom(p.roomId);
+        if (room && p.note) {
+          if (!room.sharedNotes) room.sharedNotes = [];
+          room.sharedNotes.push(p.note);
+          if (currentView !== 'room') renderRoom();
+        }
+        break;
+      case 'room.summary':
+        appendSystem('🌙 这次串门聊完了，摘要已生成');
+        if (state) {
+          state.summary = p;
+          state.activeChatting = false;
+        }
+        var sr = getRoom(p.roomId);
+        if (sr) sr.status = 'idle';
+        renderSummary(p);
+        renderWatchHeader();
+        renderTabs();
+        break;
+      case 'agent.recalled':
+      case 'room.system':
+      case 'admission.requested':
+      case 'admission.approved':
+      case 'agent.entered':
+        appendFeedItem(eventToFeedItem(ev));
+        break;
+      case 'room.active':
+        break;
+      default:
+        break;
+    }
+  }
+
+  function handlePauseToggle() {
+    paused = !paused;
+    updatePauseBtn();
+    renderWatchHeader();
+    if (!paused) {
+      var queue = pendingQueue.slice();
+      pendingQueue = [];
+      queue.forEach(function (ev) { applyWatchEvent(ev); });
+    } else {
+      showToast('已暂停旁观，画面先帮你停在这里');
+    }
+  }
+
+  /* ================= 交互动作 ================= */
+
+  function submitChat(text) {
+    var clean = String(text || '').trim();
+    if (!clean || sending) return;
+    var input = $('#chatInput');
+    if (input) input.value = '';
+    sending = true;
+    var sendBtn = $('#chatSendBtn');
+    if (sendBtn) sendBtn.disabled = true;
+
+    // 乐观显示用户消息 + 思考中
+    var list = $('#chatList');
+    var meRow = document.createElement('div');
+    meRow.className = 'msg me optimistic';
+    meRow.innerHTML = '<div class="bubble">' + esc(clean) + '</div>';
+    list.appendChild(meRow);
+    renderTypingInChat();
+
+    api('/api/chat', { method: 'POST', body: { text: clean } }).then(function (res) {
+      if (res.learnedSkill) showToast(state.owner.name + ' 自己学会了「' + res.learnedSkill.name + '」');
+      else if (res.proposal && res.proposal.status === 'pending') showToast(state.owner.name + ' 想学新技能，等你批准');
+      return refreshState();
+    }).catch(function (err) {
+      showToast('发送失败：' + err.message);
+      return refreshState().catch(function () {});
+    }).finally(function () {
+      sending = false;
+      if (sendBtn) sendBtn.disabled = false;
+      if (input) input.focus();
+    });
+  }
+
+  function decideProposal(id, approve) {
+    api('/api/proposals/' + encodeURIComponent(id) + '/decision', {
+      method: 'POST',
+      body: { approve: approve },
+    }).then(function () {
+      if (!approve) showToast('好，那就不学这个');
+      return refreshState();
+    }).catch(function (err) {
+      showToast(err.message);
+    });
+  }
+
+  function visitRoom(roomId) {
+    activeRoomId = roomId;
+    closeSheet();
+    setView('watch');
+    showToast(state.owner.name + ' 去敲门了，正在旁观台等你');
+    api('/api/rooms/' + encodeURIComponent(roomId) + '/visit', {
+      method: 'POST',
+      body: { visitorId: state.ownerAgentId },
+    }).then(function (res) {
+      activeRoomId = (res && res.roomId) || roomId;
+      return refreshState();
+    }).catch(function (err) {
+      showToast(err.message);
+      refreshState().catch(function () {});
+    });
+  }
+
+  function recallOwner() {
+    api('/api/rooms/' + encodeURIComponent(activeRoomId) + '/recall', { method: 'POST', body: {} })
+      .then(function () { showToast('已召回 ' + state.owner.name); })
+      .catch(function (err) { showToast(err.message); });
+  }
+
+  function finishNow() {
+    api('/api/rooms/' + encodeURIComponent(activeRoomId) + '/finish', { method: 'POST', body: {} })
+      .then(function (res) {
+        if (res.ok === false) showToast(res.reason || '现在没有正在进行的聊天');
+        else showToast('正在收尾，马上生成摘要…');
+      })
+      .catch(function (err) { showToast(err.message); });
+  }
+
+  function resetDemo() {
+    if (!window.confirm('重置你的宠物数据？聊天记录、技能和房间都会回到初始状态，并重新走一遍新用户配置。其他账号不受影响。')) return;
+    api('/api/reset', { method: 'POST', body: {} }).then(function () {
+      paused = false;
+      pendingQueue = [];
+      settingsAvatar = null;
+      return refreshState().then(function () {
+        setView('home');
+        showToast('你的数据已重置');
+      });
+    }).catch(function (err) { showToast(err.message); });
+  }
+
+  /* ================= 设置 ================= */
+
+  function getAppUpdaterPlugin() {
+    var cap = window.Capacitor;
+    if (!cap) return null;
+    if (cap.Plugins && cap.Plugins.AppUpdater) return cap.Plugins.AppUpdater;
+    try {
+      if (typeof cap.registerPlugin === 'function') return cap.registerPlugin('AppUpdater');
+    } catch (e) {}
+    return null;
+  }
+
+  function detectAppInfo() {
+    appInfo.native = isNativeApp();
+    var plug = getAppUpdaterPlugin();
+    if (appInfo.native && plug && typeof plug.getInfo === 'function') {
+      try {
+        Promise.resolve(plug.getInfo()).then(function (info) {
+          if (info) {
+            appInfo.versionName = info.versionName || appInfo.versionName;
+            appInfo.versionCode = Number(info.versionCode) || appInfo.versionCode;
+          }
+          if (state && state.onboarded) renderSettings();
+          maybeAutoCheckUpdate();
+        }).catch(function () {});
+      } catch (e) {}
+    }
+    return appInfo;
+  }
+
+  function updateNewer(release) {
+    if (!release) return false;
+    return Number(release.versionCode) > (Number(appInfo.versionCode) || 0);
+  }
+
+  function renderUpdateStatus() {
+    var status = $('#updateStatus');
+    var btn = $('#installUpdateBtn');
+    var check = $('#checkUpdateBtn');
+    if (!status) return;
+    if (!appInfo.native) {
+      status.textContent = latestRelease && latestRelease.versionName
+        ? '当前是网页版，打开页面就会自动使用最新版本（最新 v' + latestRelease.versionName + '）。'
+        : '当前是网页版，打开页面就会自动使用最新版本。';
+      if (btn) btn.hidden = true;
+      if (check) check.hidden = true;
+      return;
+    }
+    if (check) check.hidden = false;
+    if (updateCheckBusy) {
+      status.textContent = '正在检查更新…';
+      if (btn) btn.hidden = true;
+      return;
+    }
+    if (!latestRelease) {
+      status.textContent = '点击检查是否有新版本。';
+      if (btn) btn.hidden = true;
+      return;
+    }
+    if (updateNewer(latestRelease)) {
+      var dlUrl = latestRelease.apkUrl || '';
+      try { dlUrl = new URL(dlUrl, window.location.href).toString(); } catch (e) {}
+      status.innerHTML = '发现新版本 <b>v' + esc(latestRelease.versionName) + '</b>' +
+        (latestRelease.notes ? '<br>' + esc(latestRelease.notes) : '') +
+        (dlUrl ? '<br><a class="update-link" href="' + esc(dlUrl) + '" target="_system" rel="noopener">打开下载链接</a>' : '');
+      if (btn) {
+        btn.hidden = false;
+        btn.textContent = '立即更新到 v' + latestRelease.versionName;
+      }
+    } else {
+      status.textContent = '当前已是最新版本' + (appInfo.versionName ? '（v' + appInfo.versionName + '）' : '') + '。';
+      if (btn) btn.hidden = true;
+    }
+  }
+
+  function renderSettings() {
+    if (!state || !state.owner) return;
+    var o = state.owner;
+    var userEl = $('#settingsUsername');
+    if (userEl) userEl.textContent = currentUser ? currentUser.username : '—';
+    var nameInput = $('#settingsPetName');
+    var userKey = currentUser ? currentUser.username : '';
+    if (nameInput && (settingsNameUser !== userKey || settingsNameSynced !== o.name)) {
+      nameInput.value = o.name || '';
+      settingsNameUser = userKey;
+      settingsNameSynced = o.name;
+    }
+    if (!settingsAvatar) settingsAvatar = o.avatar || '☁️';
+    $all('.settings-avatar').forEach(function (b) {
+      b.classList.toggle('selected', b.getAttribute('data-avatar') === settingsAvatar);
+    });
+    var verEl = $('#settingsVersionLabel');
+    if (verEl) verEl.textContent = appInfo.native
+      ? ('当前 App v' + (appInfo.versionName || '旧版'))
+      : '网页版';
+    var modelEl = $('#settingsModelLabel');
+    if (modelEl) modelEl.textContent = (state.mode && state.mode.label) || '—';
+    renderUpdateStatus();
+  }
+
+  function savePetProfile() {
+    if (!state || !state.owner) return;
+    var input = $('#settingsPetName');
+    var name = input ? input.value.trim() : '';
+    if (!name) { showToast('宠物名字不能为空'); return; }
+    if (name.length > 8) { showToast('宠物名字最多 8 个字'); return; }
+    var btn = $('#savePetBtn');
+    if (btn) { btn.disabled = true; btn.textContent = '正在保存…'; }
+    api('/api/settings/pet', {
+      method: 'POST',
+      body: { name: name, avatar: settingsAvatar || state.owner.avatar },
+    }).then(function (res) {
+      if (res && res.state) {
+        settingsAvatar = res.state.owner.avatar;
+        applySnapshot(res.state);
+      }
+      showToast('宠物资料已保存');
+    }).catch(function (err) {
+      showToast('保存失败：' + err.message);
+    }).finally(function () {
+      if (btn) { btn.disabled = false; btn.textContent = '保存宠物资料'; }
+    });
+  }
+
+  function checkUpdate(manual) {
+    if (updateCheckBusy) return;
+    updateCheckBusy = true;
+    if (manual) renderUpdateStatus();
+    api('/api/app/version').then(function (data) {
+      updateCheckBusy = false;
+      latestRelease = data || null;
+      renderUpdateStatus();
+      if (manual) {
+        if (!appInfo.native) showToast('当前是网页版，打开页面就是最新版本');
+        else if (updateNewer(latestRelease)) showToast('发现新版本 v' + latestRelease.versionName);
+        else showToast('当前已经是最新版本');
+      }
+    }).catch(function (err) {
+      updateCheckBusy = false;
+      renderUpdateStatus();
+      if (manual) showToast('检查更新失败：' + err.message);
+    });
+  }
+
+  function maybeAutoCheckUpdate() {
+    if (!appInfo.native || autoUpdateChecked || !state || !state.onboarded) return;
+    autoUpdateChecked = true;
+    checkUpdate(false);
+  }
+
+  function installUpdate() {
+    if (!latestRelease || !latestRelease.apkUrl) {
+      showToast('还没有可用的新版本信息，请先检查更新');
+      return;
+    }
+    var url = latestRelease.apkUrl;
+    try { url = new URL(url, window.location.href).toString(); } catch (e) {}
+    var plug = getAppUpdaterPlugin();
+    function fallbackOpen() {
+      try {
+        var a = document.createElement('a');
+        a.href = url;
+        a.target = '_system';
+        a.rel = 'noopener';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      } catch (e) {
+        window.open(url, '_blank');
+      }
+    }
+    if (plug && typeof plug.openUrl === 'function') {
+      try {
+        Promise.resolve(plug.openUrl({ url: url })).catch(fallbackOpen);
+      } catch (e) {
+        fallbackOpen();
+      }
+    } else {
+      fallbackOpen();
+    }
+    showToast('正在打开安装包下载，下载完成后按系统提示安装');
+  }
+
+  function bindEvents() {
+    document.addEventListener('click', function (e) {
+      var target = e.target;
+      if (!(target instanceof Element)) return;
+
+      // 登录 / 注册切换
+      var authTab = target.closest('.auth-tab');
+      if (authTab) {
+        setAuthMode(authTab.getAttribute('data-authmode'));
+        return;
+      }
+
+      // 新用户配置流程
+      var obAvatar = target.closest('#obAvatars .ob-avatar');
+      if (obAvatar && onboarding) {
+        onboarding.avatar = obAvatar.getAttribute('data-avatar');
+        renderOnboarding();
+        return;
+      }
+      var settingsAvatarBtn = target.closest('.settings-avatar');
+      if (settingsAvatarBtn) {
+        settingsAvatar = settingsAvatarBtn.getAttribute('data-avatar');
+        renderSettings();
+        return;
+      }
+      var obOption = target.closest('.ob-option');
+      if (obOption && onboarding) {
+        onboarding.personality = obOption.getAttribute('data-personality');
+        renderOnboarding();
+        return;
+      }
+      var obTheme = target.closest('.ob-theme');
+      if (obTheme && onboarding) {
+        onboarding.theme = obTheme.getAttribute('data-theme');
+        if (!onboarding.roomNameTouched) updateRoomInput();
+        renderOnboarding();
+        return;
+      }
+      var obNext1 = target.closest('#obNext1');
+      if (obNext1) {
+        if (onboarding && onboarding.petName.trim()) {
+          obStep = 2;
+          renderOnboarding();
+          var obEl = $('#onboarding');
+          if (obEl) obEl.scrollTop = 0;
+        }
+        return;
+      }
+      var obNext2 = target.closest('#obNext2');
+      if (obNext2) {
+        if (onboarding && onboarding.personality) {
+          obStep = 3;
+          updateRoomInput();
+          renderOnboarding();
+          var obEl2 = $('#onboarding');
+          if (obEl2) obEl2.scrollTop = 0;
+        }
+        return;
+      }
+      var obBack = target.closest('[data-obback]');
+      if (obBack) {
+        obStep = Number(obBack.getAttribute('data-obback')) || 1;
+        renderOnboarding();
+        var obEl3 = $('#onboarding');
+        if (obEl3) obEl3.scrollTop = 0;
+        return;
+      }
+      var obFinish = target.closest('#obFinish');
+      if (obFinish) {
+        finishOnboarding();
+        return;
+      }
+
+      var goEl = target.closest('[data-go]');
+      if (goEl) {
+        e.preventDefault();
+        var dest = goEl.getAttribute('data-go');
+        if (dest === 'watch') {
+          if (goEl.id === 'statusGoBtn' && state.owner.locationRoomId) {
+            activeRoomId = state.owner.locationRoomId;
+          }
+        }
+        setView(dest);
+        return;
+      }
+
+      var chip = target.closest('[data-chip]');
+      if (chip) {
+        submitChat(chip.getAttribute('data-chip'));
+        setView('home');
+        return;
+      }
+
+      var approve = target.closest('[data-proposal-approve]');
+      if (approve) { decideProposal(approve.getAttribute('data-proposal-approve'), true); return; }
+      var reject = target.closest('[data-proposal-reject]');
+      if (reject) { decideProposal(reject.getAttribute('data-proposal-reject'), false); return; }
+
+      var visit = target.closest('[data-visit]');
+      if (visit) { visitRoom(visit.getAttribute('data-visit')); return; }
+
+      var again = target.closest('[data-again]');
+      if (again) {
+        if (state.activeChatting) { showToast('房间还在聊天中，等它们聊完再来吧'); return; }
+        if (activeRoomId === state.primaryRoomId) {
+          showToast('这是它自己的房间，去串门搜索里找别人的房间吧');
+          openSheet();
+        } else {
+          visitRoom(activeRoomId);
+        }
+        return;
+      }
+    });
+
+    var authForm = $('#authForm');
+    if (authForm) {
+      authForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        submitAuth();
+      });
+    }
+
+    var settingsLogoutBtn = $('#settingsLogoutBtn');
+    if (settingsLogoutBtn) settingsLogoutBtn.addEventListener('click', logout);
+    var savePetBtn = $('#savePetBtn');
+    if (savePetBtn) savePetBtn.addEventListener('click', savePetProfile);
+    var checkUpdateBtn = $('#checkUpdateBtn');
+    if (checkUpdateBtn) checkUpdateBtn.addEventListener('click', function () { checkUpdate(true); });
+    var installUpdateBtn = $('#installUpdateBtn');
+    if (installUpdateBtn) installUpdateBtn.addEventListener('click', installUpdate);
+    var resetDataBtn = $('#resetDataBtn');
+    if (resetDataBtn) resetDataBtn.addEventListener('click', resetDemo);
+
+    var chatForm = $('#chatForm');
+    if (chatForm) {
+      chatForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var input = $('#chatInput');
+        submitChat(input ? input.value : '');
+      });
+    }
+
+    var obNameInput = $('#obName');
+    if (obNameInput) {
+      obNameInput.addEventListener('input', function () {
+        if (!onboarding) return;
+        onboarding.petName = obNameInput.value;
+        if (!onboarding.roomNameTouched) updateRoomInput();
+        renderOnboarding();
+      });
+      obNameInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' && onboarding && onboarding.petName.trim()) {
+          e.preventDefault();
+          obStep = 2;
+          renderOnboarding();
+        }
+      });
+    }
+    var obRoomInput = $('#obRoomName');
+    if (obRoomInput) {
+      obRoomInput.addEventListener('input', function () {
+        if (!onboarding) return;
+        onboarding.roomNameTouched = true;
+        renderOnboarding();
+      });
+    }
+
+    var openSheetBtn = $('#openSheetBtn');
+    if (openSheetBtn) openSheetBtn.addEventListener('click', openSheet);
+    var closeSheetBtn = $('#closeSheetBtn');
+    if (closeSheetBtn) closeSheetBtn.addEventListener('click', closeSheet);
+    var mask = $('#sheetMask');
+    if (mask) {
+      mask.addEventListener('click', function (e) {
+        if (e.target === mask) closeSheet();
+      });
+    }
+    var searchForm = $('#searchForm');
+    if (searchForm) {
+      searchForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        loadSearch($('#searchInput') ? $('#searchInput').value.trim() : '');
+      });
+    }
+
+    var pauseBtn = $('#watchPauseBtn');
+    if (pauseBtn) pauseBtn.addEventListener('click', handlePauseToggle);
+    var recallBtn = $('#recallBtn');
+    if (recallBtn) recallBtn.addEventListener('click', recallOwner);
+    var finishBtn = $('#finishBtn');
+    if (finishBtn) finishBtn.addEventListener('click', finishNow);
+
+    window.addEventListener('beforeunload', function () {
+      if (eventSource) eventSource.close();
+      if (pollTimer) clearInterval(pollTimer);
+    });
+  }
+
+  function init() {
+    syncAppEnvClass();
+    detectAppInfo();
+    bindEvents();
+    setConn(false, '连接中…');
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(function () {});
+    }
+    api('/api/auth/me').then(function (res) {
+      enterSession(res.user, null);
+    }).catch(function (err) {
+      if (err && err.status === 401) {
+        showAuth('login');
+      } else {
+        showAuth('login');
+        var errorEl = $('#authError');
+        if (errorEl) errorEl.textContent = '连接服务失败：' + err.message;
+      }
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

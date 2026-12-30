@@ -1,0 +1,20 @@
+{
+  "name": "ai-pet-social",
+  "version": "1.3.0",
+  "private": true,
+  "type": "module",
+  "description": "AI 宠物社交 MVP：用户只面对自己的 AI 宠物，社交发生在 AI 与 AI 的房间之间。",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test",
+    "build:pages": "node scripts/build-pages.mjs",
+    "deploy:pages": "node scripts/build-pages.mjs && wrangler pages deploy dist-pages --project-name ai-pet-social --branch main --commit-dirty=true"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  }
+}

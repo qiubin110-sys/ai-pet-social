@@ -1,0 +1,98 @@
+import { newId } from './ids.js';
+import { addPersonalMemory, relevantMemories } from './memory.js';
+import {
+  LIMITS,
+  moderationCategory,
+  moderateOutput,
+  requireText,
+} from './moderation.js';
+
+/**
+ * 主人和 AI 宠物的一对一对话服务。
+ * 流程：校验输入（长度+内容审核）→ 记录主人的话 → 看有没有能力缺口（申请技能）→ 已会的技能直接调用 → 否则交给模型生成回复。
+ * AI 回复在落库前同样会过内容审核与长度截断。
+ */
+export class PetService {
+  constructor({ agents, journal, provider, skills, chatLog = [] }) {
+    this.agents = agents;
+    this.journal = journal;
+    this.provider = provider;
+    this.skills = skills;
+    this.chatLog = chatLog;
+  }
+
+  async chat(agentId, text) {
+    const agent = this.agents.get(agentId);
+    if (!agent) throw new Error(`未知 AI: ${agentId}`);
+    const clean = requireText(text, {
+      field: '消息',
+      maxChars: LIMITS.CHAT_MAX_CHARS,
+      moderation: true,
+    });
+
+    // 先取「发送前」的历史与相关记忆：当前这句还没入日志，避免同一条消息在模型上下文里出现两次
+    const history = this.chatLog.slice(-12);
+    const memories = relevantMemories(agent, clean, 3);
+
+    this._push(agent, 'owner', clean);
+    this.journal.append('chat.owner', { agentId, text: clean }, { agentId, scope: 'home' });
+
+    // 1. 能力缺口：还不会的事，先向技能商店找办法
+    const gap = this.skills.findGap(agent, clean);
+    if (gap) {
+      const reason = `主人提到「${gap.matchedText || gap.skill.name}」，我还不会。`;
+      const proposal = this.skills.requestSkill(agent, gap.skill.id, reason);
+      if (proposal && proposal.status === 'approved') {
+        const reply = `我还不会「${gap.skill.name}」，不过刚才在技能商店找到了它（只读权限），我已经自己装好啦。要我现在帮你试试吗？`;
+        return this._reply(agent, reply, { learnedSkill: gap.skill, proposal });
+      }
+      if (proposal) {
+        const reply = `我还不会「${gap.skill.name}」。我在技能商店看到了它，需要你同意（权限：${gap.skill.permissions.join('、')}）。要让我学吗？`;
+        return this._reply(agent, reply, { proposal });
+      }
+    }
+
+    // 2. 已经学会的技能：直接使用
+    const installed = this.skills.matchInstalled(agent, clean);
+    if (installed) {
+      const result = this.skills.execute(agent, installed.id, clean);
+      const reply = `我学会了「${installed.name}」，刚帮你试了一下：${result.text}`;
+      return this._reply(agent, reply, { usedSkill: installed });
+    }
+
+    // 3. 普通聊天：交给模型（MVP 默认是离线演示引擎）
+    try {
+      const reply = await this.provider.chatOwner({ agent, text: clean, history, memories });
+      return this._reply(agent, reply);
+    } catch (err) {
+      // 上游错误细节只进服务端日志，不返回给客户端
+      console.error('chatOwner failed:', err && err.message ? err.message : err);
+      const reply = '我刚刚有点走神，等会儿再陪你聊好不好？';
+      return this._reply(agent, reply, { error: true });
+    }
+  }
+
+  _push(agent, role, text) {
+    const item = { id: newId('msg'), role, text, ts: new Date().toISOString() };
+    this.chatLog.push(item);
+    if (this.chatLog.length > 200) this.chatLog.splice(0, this.chatLog.length - 200);
+    addPersonalMemory(agent, { role, kind: 'chat', text });
+    return item;
+  }
+
+  _reply(agent, text, extra = {}) {
+    const raw = String(text ?? '');
+    const category = moderationCategory(raw);
+    if (category) {
+      this.journal.append(
+        'moderation.blocked',
+        { scope: 'chat_reply', category, agentId: agent.id },
+        { agentId: agent.id, scope: 'home' },
+      );
+    }
+    const safeText = moderateOutput(raw, '这个话题我不太方便接，我们换个话题吧。', LIMITS.AI_REPLY_MAX_CHARS);
+    const item = this._push(agent, 'pet', safeText);
+    this.journal.append('chat.pet', { agentId: agent.id, text: safeText, ...extra }, { agentId: agent.id, scope: 'home' });
+    return { reply: safeText, message: item, ...extra };
+  }
+}
