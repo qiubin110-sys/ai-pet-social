@@ -16,7 +16,7 @@ import {
 import { searchDirectory, extractHostRoom } from './core/room-directory.js';
 import { APP_VERSION } from './core/app-version.js';
 import { httpError, publicErrorMessage, statusForError } from './core/errors.js';
-import { LIMITS, countChars, sanitizeOneLine } from './core/moderation.js';
+import { LIMITS, countChars, requireText } from './core/moderation.js';
 import {
   createRateLimiter,
   enforceRateLimits,
@@ -363,6 +363,11 @@ export default {
       if (pathname === '/api/chat' && method === 'POST') {
         await limit([['chatUser', userId], ['chatIp', await getIpHash()]]);
         const body = await readJson(request, SMALL_BODY_LIMIT);
+        const cleanText = requireText(body.text, {
+          field: '消息',
+          maxChars: LIMITS.CHAT_MAX_CHARS,
+          moderation: true,
+        });
         if (!(await userStore.acquireLock(userId, 120000))) {
           return jsonResponse({ error: '房间正在聊天中，等它们聊完再和宠物说话吧' }, 409);
         }
@@ -373,7 +378,7 @@ export default {
           }
           const initialState = await userStore.loadUserState(userId);
           const { app } = createRuntimeApp(env, initialState);
-          const result = await app.chat(body.text);
+          const result = await app.chat(cleanText);
           await userStore.saveUserState(userId, app.serialize());
           return jsonResponse({ ok: true, ...result });
         } finally {

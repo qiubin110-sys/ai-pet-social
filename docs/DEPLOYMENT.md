@@ -26,7 +26,7 @@
 - [x] **2. 多用户与登录**：注册/登录/退出、PBKDF2-SHA256 密码哈希（Workers Web Crypto 上限 100000 次，旧的 120000 次本地哈希仍可校验）、HttpOnly + Secure + SameSite=Lax 会话 Cookie、30 天会话；每个用户独立宠物、房间、记忆、聊天记录与事件日志；本地版保留旧 `data/state.json` 一次性继承。
 - [x] **3. 云端数据表（D1）**：D1 数据库 `ai-pet-social` 已创建并执行 `db/schema.sql`；绑定名 `DB`；`src/store/d1-user-store.js` 实现账号、会话、用户状态、每日额度、控制指令与用户级互斥锁。
 - [x] **4. 密钥改为服务端 Secret**：`LLM_API_KEY`、`INVITE_CODE` 存 Cloudflare Pages 生产环境 Secret；`LLM_BASE_URL` / `LLM_MODEL` / `LLM_THINKING` 为普通环境变量；前端代码与浏览器请求不含 Key。
-- [ ] **5. 防刷与安全底线**：已做内测邀请码、每用户每日聊天 80 次 / 串门 12 次额度、请求体 1MB 限制、串门期间用户级互斥锁、密码哈希与服务端会话；内容审核、按 IP 频率限制、提示注入防护与输入长度细化仍待补。
+- [x] **5. 防刷与安全底线（2026-12-31 加固）**：已做内测邀请码、每用户每日聊天 80 次 / 串门 12 次额度、请求体 1MB 限制、串门期间用户级互斥锁、密码哈希与服务端会话；本轮新增：聊天输入 1000 字上限与内容审核（输入、聊天回复、房间发言与摘要均过滤，违规 AI 发言不落库）、房间提示注入防护（房间名/主题/规则与其他 AI 发言仅作为不可信 JSON 数据，疑似注入内容从模型上下文屏蔽）、按用户/按 IP 的短窗口频率限制（`rate_limits` 表，与每日额度叠加，超限 429 + Retry-After）、认证与设置/串门/搜索输入边界校验、统一错误返回（不再泄露内部错误与上游响应）、登录不存在用户时同成本 PBKDF2 防枚举。
 - [x] **6. PWA 外壳**：`manifest.webmanifest`、图标（192/512/maskable/apple-touch）、主题色、`sw.js` 静态壳缓存与离线回落均在公网 HTTPS 下正常返回资源；手机「添加到主屏幕」待真机确认。
 - [x] **7. 部署到 Cloudflare**：Cloudflare 账号已通过 Wrangler OAuth 授权（Cloudflare 账号 ID `f8b74df95f56f9c59593aa700bb3de88`）；D1、Pages 项目 `ai-pet-social`、环境变量/Secret 已配置；公网链接：**https://ai-pet-social.pages.dev/**。`*.workers.dev` 在大陆网络存在 DNS 污染（实测解析到非 Cloudflare IP、HTTPS 超时），因此采用同一套 `_worker.js` + D1 的 Pages 部署作为公网入口。
 - [x] **8. 验收（云端 API + 移动端视口冒烟）**：公网新用户注册后先进入 onboarding；两账号数据隔离；聊天与房间 6 轮 AI 对话 + 摘要均走真实 `glm-4.7`；移动端 430×900 视口冒烟无 console/page 错误；密钥未出现在前端。截图在 `data/screenshots-cloud/`。
@@ -40,9 +40,11 @@
 | D1 数据库 | `ai-pet-social`，ID `ce73cc51-46cf-49e9-9deb-2d6cc1994648`，绑定 `DB` |
 | 生产环境普通变量 | `LLM_BASE_URL`、`LLM_MODEL=glm-4.7`、`LLM_THINKING=disabled`、`ROOM_MAX_TURNS=6`、`CHAT_DAILY_LIMIT=80`、`ROOM_DAILY_LIMIT=12` |
 | 生产环境 Secret | `LLM_API_KEY`、`INVITE_CODE`（值不写入仓库文档，当前内测邀请码另行告知） |
+| Secret 变更注意事项 | 只用 `npx wrangler pages secret put <NAME> --project-name ai-pet-social`（或 Dashboard）写入，然后重新 `npm run deploy:pages`；不要用 REST API PATCH `deployment_configs` 回写 `secret_text`（空值会清掉 Secret 绑定），也不要漏写 `pages ... --project-name`（否则会写到同名普通 Worker）。2026-12-31 曾因 `INVITE_CODE` 在 Pages 项目里运行时为空导致 `/api/health` 返回 `inviteRequired:false`，用上述命令重写 Secret 并重新部署后恢复为 `true`。 |
 | 重新构建并部署 | `npm run deploy:pages`（先由 `scripts/build-pages.mjs` 用 esbuild 打包出 `dist-pages/_worker.js` 并复制静态资源，再 `wrangler pages deploy`） |
-| 数据库建表 | `npx wrangler d1 execute ai-pet-social --remote --file=db/schema.sql` |
+| 数据库建表 | `npx wrangler d1 execute ai-pet-social --remote --file=db/schema.sql`（含 `rate_limits` 限流表） |
 | 云端冒烟脚本 | `APP_URL=https://ai-pet-social.pages.dev/ SMOKE_INVITE_CODE=<邀请码> node scripts/cloud-smoke.mjs 9225 data/screenshots-cloud` |
+| 生产安全冒烟 | `APP_URL=https://ai-pet-social.pages.dev SMOKE_INVITE_CODE=<邀请码> node scripts/security-smoke.mjs`（验证邀请码、输入长度/审核、频率限制 429、设置与串门边界、错误返回） |
 
 **Workers 适配要点（与本地 Node 版的差异）：**
 - Cloudflare Worker 请求间无状态，不能用进程内 Map/SSE 长连接：云端把每个用户状态存 D1，请求内临时加载并写回；前端检测 `/api/health` 的 `runtime: 'worker'` 后改用 `/api/events?since=<seq>` 轮询（约 0.9 秒）驱动旁观台直播；本地 Node 版仍走 SSE。
@@ -115,7 +117,8 @@
 - [x] **1.1 真机适配（2026-12-31）**：移除网页里模拟手机的假状态栏（假时间/信号/电量图标），不再与真机系统状态栏重叠；Capacitor 开启 SystemBars 浅色图标 + 安全区 CSS 变量；顶部/底部/左右安全区适配（登录页、onboarding、主界面、底栏、弹层、toast）；原生 App 强制全屏去掉桌面手机框和网页版 APK 下载入口；连接状态条改为仅在连接中/重连时显示并进入正常文档流；版本号 1.1（versionCode 2）。
 - [x] **1.2.0 产品化改动（2026-12-31）**：清除新用户预置的演示 AI（阿茶/八角/小雾）与演示房间，旧账号载入时自动清理演示数据（保留用户自己的宠物名、聊天记录、自己的房间和已学技能）；首页去掉重复的「本事」技能条，技能查看与待批准授权卡统一放到「我的房间」；新增独立「设置」页（第 4 个底部 tab）：账号登录/退出、宠物名字与形象修改（同步房间名和规则）、数据重置、关于；新增 APP 内检查更新（`/api/app/version` + Android `AppUpdaterPlugin` 读取版本并打开 APK 下载）；串门改为真实跨用户公开房间目录（扫描各用户 `user_states` 中的公开主房间，`ext:<userId>:<roomId>` 快照注入访问者运行时，不泄露对方聊天记录/记忆）；版本号 1.2.0（versionCode 3），APK 存于 `releases/ai-pet-social-1.2.0-debug.apk` 并发布到 `/download/ai-pet-social.apk`（4,873,597 bytes，SHA256 `70B2DD10485217160E99C322BF96FAED884667EB6932FF4FFC7CA6F00F5956A0`，v2 签名通过）。
 - [x] **1.3.0 正式签名与开源发布（2026-12-31）**：新增 MIT `LICENSE`、完善 `README.md`（架构、云服务依赖、环境变量清单、部署命令、APK 构建）；补全 `.gitignore`（keystore、`keystore.properties`、`releases/`、`*.apk` 等不入库）；生成本地正式签名 keystore `mobile/android/keystore/ai-pet-social-release.jks`（别名 `aipet-release`，RSA 4096，v2 签名），`app/build.gradle` 读取 `mobile/android/keystore.properties`；版本号升级为 1.3.0（versionCode 4），同步 `src/core/app-version.js`、测试断言与版本记录；Release APK 存于 `releases/ai-pet-social-1.3.0-release.apk`（3,886,057 bytes，SHA256 `36F6A3822B7358D4499B236C141582C3556BF6847912FF4C8461B45878B19518`），Debug 内测包存于 `releases/ai-pet-social-1.3.0-debug.apk`；GitHub 仓库 `qiubin110-sys/ai-pet-social`（main 分支 + tag `v1.3.0`）与 Release 已创建并上传正式 APK。本轮未改动 Cloudflare 线上服务与线上密钥，线上 `/download/ai-pet-social.apk` 仍为 1.2.0 debug 包。
-- [ ] 阶段 1 待补：内容审核/提示注入防护、按 IP 频率限制、手机真机添加到主屏与 APK 真机安装验证；正式公测前把 Coding Plan 内测 Key 换为标准商业 API Key；下次部署 Pages 时把 `src/web/download/ai-pet-social.apk` 替换为 1.3.0 正式签名包（或调整 `APP_VERSION.apkPath` 指向 GitHub Release）
+- [x] **安全与防刷加固（2026-12-31）**：修复线上 `INVITE_CODE` Secret 为空导致 `inviteRequired:false` 的问题（重新用 `wrangler pages secret put` 写入并部署，未动 `LLM_API_KEY`）；补齐输入长度限制/内容审核、房间提示注入防护、按用户与按 IP 频率限制（D1 `rate_limits` 表）、认证/设置/串门/搜索安全边界与统一错误返回；新增 `tests/security.test.js`（9 项）与 `scripts/security-smoke.mjs`；`npm test` 23 项全部通过，生产冒烟 20 项全部通过（冒烟账号已清理）。
+- [ ] 阶段 1 待补：手机真机添加到主屏与 APK 真机安装验证；正式公测前把 Coding Plan 内测 Key 换为标准商业 API Key；下次部署 Pages 时把 `src/web/download/ai-pet-social.apk` 替换为 1.3.0 正式签名包（或调整 `APP_VERSION.apkPath` 指向 GitHub Release）
 
 ---
 

@@ -21,7 +21,7 @@ import {
   safeEqualString,
 } from './core/auth.js';
 import { httpError, publicErrorMessage, statusForError } from './core/errors.js';
-import { LIMITS, countChars } from './core/moderation.js';
+import { LIMITS, countChars, requireText } from './core/moderation.js';
 import {
   createMemoryRateLimitStore,
   createRateLimiter,
@@ -352,7 +352,12 @@ export function createServer({
         if (pathname === '/api/chat' && req.method === 'POST') {
           await limit(req, [['chatUser', auth.user.id], ['chatIp', 'ip']]);
           const body = await readJson(req, 16 * 1024);
-          const result = await app.chat(body.text);
+          const cleanText = requireText(body.text, {
+            field: '消息',
+            maxChars: LIMITS.CHAT_MAX_CHARS,
+            moderation: true,
+          });
+          const result = await app.chat(cleanText);
           return json(res, 200, { ok: true, ...result });
         }
 
