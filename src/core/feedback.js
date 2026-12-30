@@ -136,14 +136,23 @@ const SUGGESTION_PHRASE_RE = /(?:提|给)(?:个|一个|点)?建议|功能建议|
 
 const SUGGESTION_CHANGE_RE = /(?:建议|希望|能不能|可不可以|能否|要是能|如果能|如果可以|可以不可以)[^]{0,24}?(?:加|增加|添加|新增|支持|做个|出个|改一下|改个|优化|加上|放个|提供)/;
 
-const FEEDBACK_ASK_RE = /(?:我要反馈|我想反馈|反馈一下|反馈个问题|反馈一个问题|给开发者反馈|意见反馈)/;
+const VAGUE_FEEDBACK_RE = /^(?:我)?(?:想|要|想要|准备|来)?(?:提交|反馈|报|提|上报)(?:一下|一个|个|条|一条|点)?(?:bug|问题|反馈|建议|意见)?(?:给你|给开发者|给官方)?(?:一下)?(?:呀|啊|吧|哦)?$/;
 
 const COMPLAINT_RE = /(?:吐槽|太坑|坑人|烦死|气死|受不了)/;
+
+export const FEEDBACK_SAVED_TAIL = '我记下来了，会反馈给开发者';
+export const FEEDBACK_ASK_DETAIL_REPLY = '遇到什么问题或想提什么建议？直接告诉我就行，我会记下来反馈给开发者。';
+
+export function looksLikeVagueFeedbackRequest(text) {
+  const t = normalizeForMatch(text);
+  if (!t) return false;
+  return VAGUE_FEEDBACK_RE.test(t) || /^(?:意见反馈|我要反馈|我想反馈|反馈一下)$/.test(t);
+}
 
 export function looksLikeFeedbackSuggestion(text) {
   const t = normalizeForMatch(text);
   if (!t) return false;
-  if (SUGGESTION_PHRASE_RE.test(t)) return true;
+  if (SUGGESTION_PHRASE_RE.test(t)) return FEATURE_WORD_RE.test(t) || SUGGESTION_CHANGE_RE.test(t);
   // 「能不能加个…」必须落到 App/功能相关名词上，避免「能不能加个微信/好友」这类普通聊天误触发
   if (SUGGESTION_CHANGE_RE.test(t) && FEATURE_WORD_RE.test(t)) return true;
   if (APP_ANCHOR_RE.test(t) && COMPLAINT_RE.test(t)) return true;
@@ -178,15 +187,25 @@ export function detectFeedbackIntent(text) {
     type = 'suggestion';
   } else if (looksLikeFeedbackIssue(clean)) {
     type = 'bug';
-  } else if (FEEDBACK_ASK_RE.test(normalized)) {
-    type = 'bug';
   } else if (COMPLAINT_RE.test(normalized) && anchored) {
     type = 'other';
   }
-  if (!type) return null;
-  return {
-    type,
-    content: clean,
-    summary: feedbackSummary(clean, 48),
-  };
+  if (type) {
+    return {
+      kind: 'feedback',
+      type,
+      content: clean,
+      summary: feedbackSummary(clean, 48),
+    };
+  }
+  // 「提交 bug」「我想反馈」等只说想反馈、没有具体问题：只追问，不保存空泛反馈
+  if (looksLikeVagueFeedbackRequest(clean)) {
+    return {
+      kind: 'ask_detail',
+      type: null,
+      content: clean,
+      summary: feedbackSummary(clean, 48),
+    };
+  }
+  return null;
 }

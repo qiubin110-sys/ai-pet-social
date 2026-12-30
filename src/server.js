@@ -588,7 +588,39 @@ export function createServer({
             maxChars: LIMITS.CHAT_MAX_CHARS,
             moderation: true,
           });
-          const result = await app.chat(cleanText);
+          const ua = String(req.headers['user-agent'] || '');
+          const fallbackPlatform = /android/i.test(ua) ? 'android' : /iphone|ipad|ios/i.test(ua) ? 'ios' : 'web';
+          const feedbackContext = extractFeedbackContext(body, {
+            page: 'unknown',
+            appVersion: APP_VERSION.versionName,
+            platform: fallbackPlatform,
+          });
+          const result = await app.chat(cleanText, {
+            onFeedback: async (draft) => {
+              try {
+                const record = buildFeedbackRecord({
+                  userId: auth.user.id,
+                  content: draft.content,
+                  type: draft.type,
+                  context: feedbackContext,
+                  nowMs: nowMs(),
+                });
+                return await withUserLock(auth.user.id, async () => {
+                  const used = await userStore.countFeedbackForDay(auth.user.id, record.day);
+                  if (used >= FEEDBACK_DAILY_LIMIT) {
+                    console.warn('feedback auto-save skipped: daily limit reached');
+                    return { ok: false, reason: 'daily_limit' };
+                  }
+                  await userStore.insertFeedback(record);
+                  return { ok: true, id: record.id };
+                });
+              } catch (err) {
+                // 自动记录失败只记日志，不影响宠物正常回复，也不要说已反馈
+                console.error('feedback auto-save failed:', err && err.message ? err.message : err);
+                return { ok: false, reason: 'error' };
+              }
+            },
+          });
           return json(res, 200, { ok: true, ...result });
         }
 

@@ -7,7 +7,9 @@ import { createServer } from '../src/server.js';
 import { createApp } from '../src/app.js';
 import { JsonUserStore } from '../src/store/user-store.js';
 import {
+  FEEDBACK_ASK_DETAIL_REPLY,
   FEEDBACK_DAILY_LIMIT,
+  FEEDBACK_SAVED_TAIL,
   buildFeedbackRecord,
   detectFeedbackIntent,
   publicFeedback,
@@ -119,8 +121,17 @@ test('聊天反馈意图：明确说 App 问题/建议才触发，普通生活�
   for (const [text, type] of triggered) {
     const intent = detectFeedbackIntent(text);
     assert.ok(intent, `应触发：${text}`);
+    assert.equal(intent.kind, 'feedback');
     assert.equal(intent.type, type);
     assert.equal(intent.content, text, '反馈草稿只保存当前这句原文');
+  }
+  const vague = ['提交bug', '提交 bug', '我要提交bug', '我想反馈', '报个bug'];
+  for (const text of vague) {
+    const intent = detectFeedbackIntent(text);
+    assert.ok(intent, `空泛反馈请求应识别为追问：${text}`);
+    assert.equal(intent.kind, 'ask_detail', text);
+    assert.equal(intent.type, null, text);
+    assert.equal(intent.content, text);
   }
   const ordinary = [
     '我今天卡住了',
@@ -154,17 +165,35 @@ test('聊天反馈意图：明确说 App 问题/建议才触发，普通生活�
   const app = createApp({ persist: false, turnDelayMs: 0, provider });
   app.completeOnboarding({ petName: '团子', avatar: '🐱', personality: 'curious', theme: 'study', roomName: '团子的书房' });
 
-  const normal = await app.chat('今天有点累');
+  const drafts = [];
+  const normal = await app.chat('今天有点累', { onFeedback: async (d) => { drafts.push(d); return { ok: true }; } });
   assert.equal(normal.reply, '嗯，我在听。', '普通聊天回复风格和内容保持不变');
-  assert.equal(normal.feedbackPrompt, undefined);
+  assert.equal(Object.prototype.hasOwnProperty.call(normal, 'feedbackPrompt'), false);
+  assert.equal(drafts.length, 0, '普通聊天不写反馈');
 
-  const issue = await app.chat('App 闪退了');
-  assert.ok(issue.feedbackPrompt, '明确说 App 问题时返回待确认草稿');
-  assert.equal(issue.feedbackPrompt.content, 'App 闪退了');
-  assert.equal(issue.feedbackPrompt.type, 'bug');
-  assert.match(issue.reply, /反馈给开发者/);
-  assert.ok(issue.message && issue.message.id, '返回对应的宠物消息 ID 供确认条挂载');
-  assert.ok(issue.feedbackPrompt.summary.includes('App 闪退了'));
+  const issue = await app.chat('App 闪退了', { onFeedback: async (d) => { drafts.push(d); return { ok: true }; } });
+  assert.equal(drafts.length, 1, '明确 App 问题自动记录当前句');
+  assert.equal(drafts[0].content, 'App 闪退了');
+  assert.equal(drafts[0].type, 'bug');
+  assert.equal(issue.reply, `嗯，我在听。\n\n${FEEDBACK_SAVED_TAIL}`);
+  assert.match(issue.reply, /我记下来了.*反馈给开发者/);
+  assert.equal(Object.prototype.hasOwnProperty.call(issue, 'feedbackPrompt'), false, '不再返回待确认草稿');
+
+  const ask = await app.chat('提交bug', { onFeedback: async (d) => { drafts.push(d); return { ok: true }; } });
+  assert.equal(ask.reply, FEEDBACK_ASK_DETAIL_REPLY, '空泛请求只追问具体问题');
+  assert.equal(drafts.length, 1, '空泛请求不保存空反馈');
+  assert.equal(Object.prototype.hasOwnProperty.call(ask, 'feedbackPrompt'), false);
+
+  const originalError = console.error;
+  console.error = () => {};
+  try {
+    const failed = await app.chat('设置页的按钮点不了', { onFeedback: async () => { throw new Error('disk full'); } });
+    assert.equal(failed.reply, '嗯，我在听。', '写入异常不阻断聊天，也不追加已反馈文案');
+    assert.ok(!failed.reply.includes(FEEDBACK_SAVED_TAIL));
+    assert.equal(Object.prototype.hasOwnProperty.call(failed, 'feedbackPrompt'), false);
+  } finally {
+    console.error = originalError;
+  }
 });
 
 test('Node 反馈接口：登录权限、内容校验、自动上下文、用户隔离与删除自己的反馈', async () => {
@@ -286,7 +315,7 @@ test('反馈每日限流：单用户每天最多 10 条，第 11 条 429，其�
   }
 });
 
-test('聊天触发反馈必须用户确认：聊天返回草稿但不自动提交，普通聊天不触发', async () => {
+test('聊天自动记录反馈：明确问题写入并回复已记下，普通聊天不写，空泛请求只追问、下一句具体描述才写', async () => {
   const srv = await startTestServer();
   try {
     const user = await registerOnboard(srv.base, 'fb_chat_1');
@@ -296,15 +325,25 @@ test('聊天触发反馈必须用户确认：聊天返回草稿但不自动提�
     const chat = await api(srv.base, '/api/chat', {
       method: 'POST',
       cookie: user.cookie,
-      body: { text: 'App 一直转圈进不去' },
+      body: { text: 'App 闪退了', page: 'settings', appVersion: '1.9.9', platform: 'android' },
     });
     assert.equal(chat.res.status, 200, JSON.stringify(chat.data));
-    assert.ok(chat.data.feedbackPrompt);
-    assert.equal(chat.data.feedbackPrompt.content, 'App 一直转圈进不去');
-    assert.equal(chat.data.feedbackPrompt.type, 'bug');
+    assert.equal(Object.prototype.hasOwnProperty.call(chat.data, 'feedbackPrompt'), false, '返回体不再包含待确认草稿');
+    assert.match(chat.data.reply, /我记下来了/);
     assert.match(chat.data.reply, /反馈给开发者/);
+    assert.ok(!/要不要|可以吗/.test(chat.data.reply), '自动记录后不再反问要不要');
     const afterChat = await api(srv.base, '/api/feedback', { cookie: user.cookie });
-    assert.equal(afterChat.data.feedback.length, 0, '禁止自动提交，必须用户点确认后才写入');
+    assert.equal(afterChat.data.feedback.length, 1, '明确 App 问题自动写入 feedback');
+    const saved = afterChat.data.feedback[0];
+    assert.equal(saved.content, 'App 闪退了', '只保存当前这句原文');
+    assert.equal(saved.type, 'bug');
+    assert.equal(saved.page, 'settings');
+    assert.equal(saved.appVersion, '1.9.9');
+    assert.equal(saved.platform, 'android');
+    assert.equal(saved.userId, user.userId);
+    for (const key of ['chatLog', 'chatHistory', 'messages', 'history']) {
+      assert.equal(Object.prototype.hasOwnProperty.call(saved, key), false, '不保存聊天记录');
+    }
 
     const normalChat = await api(srv.base, '/api/chat', {
       method: 'POST',
@@ -312,25 +351,76 @@ test('聊天触发反馈必须用户确认：聊天返回草稿但不自动提�
       body: { text: '今天心情很平静' },
     });
     assert.equal(normalChat.res.status, 200);
-    assert.equal(normalChat.data.feedbackPrompt, undefined, '普通聊天不触发确认条');
+    assert.equal(Object.prototype.hasOwnProperty.call(normalChat.data, 'feedbackPrompt'), false);
     assert.equal(normalChat.data.reply, '好的呀', '普通聊天回复不被改变');
 
-    const confirm = await api(srv.base, '/api/feedback', {
+    const historyChat = await api(srv.base, '/api/chat', {
       method: 'POST',
       cookie: user.cookie,
-      body: {
-        content: chat.data.feedbackPrompt.content,
-        type: chat.data.feedbackPrompt.type,
-        page: 'home',
-        appVersion: '1.3.0',
-        platform: 'web',
-      },
+      body: { text: '我昨天去公园散步了' },
     });
-    assert.equal(confirm.res.status, 200);
-    assert.equal(confirm.data.feedback.content, 'App 一直转圈进不去');
-    const afterConfirm = await api(srv.base, '/api/feedback', { cookie: user.cookie });
-    assert.equal(afterConfirm.data.feedback.length, 1);
-    assert.ok(!JSON.stringify(afterConfirm.data.feedback[0]).includes('今天心情很平静'), '只保存确认的那句反馈原文，不保存完整聊天记录');
+    assert.equal(historyChat.data.reply, '好的呀');
+    assert.equal((await api(srv.base, '/api/feedback', { cookie: user.cookie })).data.feedback.length, 1, '普通聊天不写反馈');
+
+    for (const vague of ['提交bug', '提交 bug', '我要提交bug', '我想反馈', '报个bug']) {
+      const ask = await api(srv.base, '/api/chat', {
+        method: 'POST',
+        cookie: user.cookie,
+        body: { text: vague },
+      });
+      assert.equal(ask.res.status, 200, vague);
+      assert.equal(ask.data.reply, FEEDBACK_ASK_DETAIL_REPLY, `${vague} 只追问具体问题`);
+      assert.equal(Object.prototype.hasOwnProperty.call(ask.data, 'feedbackPrompt'), false);
+    }
+    assert.equal((await api(srv.base, '/api/feedback', { cookie: user.cookie })).data.feedback.length, 1, '空泛请求不保存空反馈');
+
+    const followUp = await api(srv.base, '/api/chat', {
+      method: 'POST',
+      cookie: user.cookie,
+      body: { text: '设置页的按钮点不了' },
+    });
+    assert.equal(followUp.res.status, 200);
+    assert.match(followUp.data.reply, /我记下来了/);
+    assert.match(followUp.data.reply, /反馈给开发者/);
+    const afterFollowUp = await api(srv.base, '/api/feedback', { cookie: user.cookie });
+    assert.equal(afterFollowUp.data.feedback.length, 2, '下一句具体描述才自动写入');
+    const second = afterFollowUp.data.feedback.find((x) => x.id !== saved.id);
+    assert.equal(second.content, '设置页的按钮点不了');
+    assert.equal(second.type, 'bug');
+    assert.equal(second.page, 'unknown', '未传上下文时服务端补默认页面');
+    assert.ok(second.appVersion, '未传版本时服务端补默认版本');
+    assert.ok(second.platform, '未传平台时服务端补默认平台');
+    const allText = JSON.stringify(afterFollowUp.data.feedback);
+    assert.ok(!allText.includes('今天心情很平静') && !allText.includes('我昨天去公园散步了'), '只存当前反馈句，不保存历史聊天');
+    assert.ok(!allText.includes('提交bug'), '空泛请求原文不入库');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('聊天自动记录反馈：每日上限后不再写入且不阻断聊天、不说已反馈', async () => {
+  const srv = await startTestServer();
+  try {
+    const user = await registerOnboard(srv.base, 'fb_chat_limit');
+    for (let i = 0; i < FEEDBACK_DAILY_LIMIT; i++) {
+      const r = await api(srv.base, '/api/feedback', {
+        method: 'POST',
+        cookie: user.cookie,
+        body: { content: `手动反馈 ${i + 1}`, type: 'other' },
+      });
+      assert.equal(r.res.status, 200);
+    }
+    const chat = await api(srv.base, '/api/chat', {
+      method: 'POST',
+      cookie: user.cookie,
+      body: { text: 'App 闪退了' },
+    });
+    assert.equal(chat.res.status, 200, '达到反馈上限不阻断聊天');
+    assert.equal(chat.data.reply, '好的呀');
+    assert.ok(!chat.data.reply.includes(FEEDBACK_SAVED_TAIL), '未写入时不说已反馈');
+    assert.equal(Object.prototype.hasOwnProperty.call(chat.data, 'feedbackPrompt'), false);
+    const list = await api(srv.base, '/api/feedback', { cookie: user.cookie });
+    assert.equal(list.data.feedback.length, FEEDBACK_DAILY_LIMIT, '自动记录复用每日 10 条限制');
   } finally {
     await srv.close();
   }
@@ -433,9 +523,25 @@ test('Worker / D1 / schema 接线：feedback 表、D1 方法、Node 与 Worker �
   // 反馈接口保持登录鉴权（位于需登录的 /api/ 分支之后）
   assert.ok(serverSrc.indexOf("if (pathname === '/api/feedback'") > serverSrc.indexOf("if (pathname.startsWith('/api/'))"));
   assert.ok(workerSrc.indexOf("if (pathname === '/api/feedback'") > workerSrc.indexOf('const userId = auth.user.id'));
+
+  // 聊天自动记录：Node 与 Worker 都传入 onFeedback 写入当前句并补上下文，不再返回 feedbackPrompt
+  for (const src of [workerSrc, serverSrc]) {
+    assert.ok(src.includes('app.chat(cleanText, {'), '聊天调用需传入反馈回调');
+    assert.ok(src.includes('onFeedback:'), '缺少 onFeedback 自动写入回调');
+    assert.ok(src.includes('extractFeedbackContext(body,'), '聊天需提取前端上下文并提供兜底');
+    assert.ok(src.includes('buildFeedbackRecord({'), '自动写入复用统一校验与记录构造');
+    assert.ok(src.includes("page: 'unknown'"), '上下文缺省页面兜底');
+    assert.ok(src.includes('FEEDBACK_DAILY_LIMIT'), '自动写入复用每日上限');
+    assert.ok(!src.includes('feedbackPrompt'), '服务端不再返回待确认草稿');
+  }
+  const petSrc = fs.readFileSync(path.join(root, 'src/core/pet-service.js'), 'utf8');
+  assert.ok(petSrc.includes('FEEDBACK_SAVED_TAIL'));
+  assert.ok(petSrc.includes('FEEDBACK_ASK_DETAIL_REPLY'));
+  assert.ok(petSrc.includes('options.onFeedback'));
+  assert.ok(!petSrc.includes('feedbackPrompt'));
 });
 
-test('前端结构：聊天输入区无反馈按钮，确认条/设置入口/弹层/我的反馈列表/删除入口齐全', () => {
+test('前端结构：聊天窗口无任何反馈确认条/按钮，输入区无反馈入口，设置页意见反馈与我的反馈保留', () => {
   const root = process.cwd();
   const html = fs.readFileSync(path.join(root, 'src/web/index.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(root, 'src/web/app.js'), 'utf8');
@@ -451,8 +557,11 @@ test('前端结构：聊天输入区无反馈按钮，确认条/设置入口/弹
   assert.ok(chatCard.includes('id="chatSendBtn"'));
   assert.ok(!/feedback/i.test(chatCard), '聊天输入区不能新增常驻反馈按钮或图标');
   assert.ok(!/意见反馈|反馈给开发者/.test(chatCard));
+  assert.ok(!html.includes('feedback-confirm'), '页面不再有聊天反馈确认条结构');
+  assert.ok(!html.includes('data-feedback-submit'));
+  assert.ok(!html.includes('data-feedback-dismiss'));
 
-  // 设置页入口与底部弹层
+  // 设置页入口与底部弹层保留
   assert.match(html, /id="openFeedbackBtn"[^>]*>意见反馈/);
   assert.ok(html.includes('id="feedbackMask"'));
   assert.ok(html.includes('id="feedbackContent"'));
@@ -465,32 +574,51 @@ test('前端结构：聊天输入区无反馈按钮，确认条/设置入口/弹
   assert.ok(html.includes('我的反馈'));
   assert.ok(html.includes('id="feedbackSubmitBtn"'));
 
-  // 前端逻辑：确认条、确认才提交、算了关闭、已反馈防重复、列表状态与删除
-  assert.ok(appJs.includes('res.feedbackPrompt'));
-  assert.ok(appJs.includes('data-feedback-confirm="1"'));
-  assert.ok(appJs.includes('data-feedback-submit="1"'));
-  assert.ok(appJs.includes('data-feedback-dismiss="1"'));
-  assert.ok(appJs.includes('反馈给开发者'));
-  assert.ok(appJs.includes('算了'));
-  assert.ok(appJs.includes('已反馈 · #'));
-  assert.ok(appJs.includes('submitPendingFeedback'));
-  assert.ok(appJs.includes('dismissPendingFeedback'));
-  assert.ok(appJs.includes('data-delete-feedback'));
-  assert.ok(appJs.includes("pendingFeedback = null;\n    renderChat();"), '点「算了」只关闭确认条');
-  assert.ok(appJs.includes('feedbackSubmitBusy'), '提交中/已提交防重复点击');
-  for (const label of ['待处理', '处理中', '已修复', '暂不处理']) {
-    assert.ok(appJs.includes(label), `缺少反馈状态文案：${label}`);
+  // 前端逻辑：聊天内不再渲染确认条、不提交反馈、不处理 feedbackPrompt
+  for (const forbidden of [
+    'feedbackPrompt',
+    'data-feedback-confirm',
+    'data-feedback-submit',
+    'data-feedback-dismiss',
+    'pendingFeedback',
+    'feedbackSubmitBusy',
+    'feedbackConfirmHtml',
+    'submitPendingFeedback',
+    'dismissPendingFeedback',
+    'feedback-attached',
+    'msg-col',
+    'feedback-submit-btn',
+    'feedback-dismiss-btn',
+    '已反馈 · #',
+    '反馈给开发者',
+  ]) {
+    assert.ok(!appJs.includes(forbidden), `聊天窗口不应再出现反馈确认条逻辑/文案：${forbidden}`);
   }
   const submitChatStart = appJs.indexOf('function submitChat(text) {');
   const submitChatEnd = appJs.indexOf('function decideProposal(', submitChatStart);
   const submitChatBody = appJs.slice(submitChatStart, submitChatEnd);
-  assert.ok(submitChatBody.includes('res.feedbackPrompt'));
-  assert.ok(!submitChatBody.includes('/api/feedback'), '聊天收到回应时不能自动提交反馈');
-  assert.ok(!submitChatBody.includes('submitPendingFeedback('), '聊天收到回应时不能自动触发确认提交');
+  assert.ok(submitChatBody.includes('feedbackContextPayload(currentView || \'home\')'), '聊天请求携带 page/appVersion/platform 上下文');
+  assert.ok(!submitChatBody.includes('/api/feedback'), '聊天不会在前端直接提交反馈');
+  assert.ok(!submitChatBody.includes('feedbackPrompt'));
+  const payloadStart = appJs.indexOf('function feedbackContextPayload(page) {');
+  const payloadBody = appJs.slice(payloadStart, appJs.indexOf('function formatFeedbackTime(', payloadStart));
+  for (const key of ['page:', 'appVersion:', 'platform:']) {
+    assert.ok(payloadBody.includes(key), `聊天上下文缺少字段：${key}`);
+  }
 
-  // 样式存在
-  assert.ok(css.includes('.feedback-confirm'));
+  // 设置页手动提交、状态、删除与列表仍在
+  assert.ok(appJs.includes('data-delete-feedback'));
+  assert.ok(appJs.includes('openFeedbackSheet'));
+  assert.ok(appJs.includes('submitFeedbackForm'));
+  assert.ok(appJs.includes("api('/api/feedback'"));
+  for (const label of ['待处理', '处理中', '已修复', '暂不处理']) {
+    assert.ok(appJs.includes(label), `缺少反馈状态文案：${label}`);
+  }
+
+  // 样式：删除聊天确认条样式，保留设置页反馈弹层样式
+  assert.ok(!css.includes('.feedback-confirm'));
+  assert.ok(!css.includes('.feedback-attached'));
+  assert.ok(!css.includes('.msg-col'));
   assert.ok(css.includes('.feedback-sheet'));
   assert.ok(css.includes('.feedback-item'));
-  assert.ok(css.includes('.msg-col'));
 });

@@ -7,9 +7,11 @@ import {
   moderateOutput,
   requireText,
 } from './moderation.js';
-import { detectFeedbackIntent } from './feedback.js';
-
-const FEEDBACK_REPLY_TAIL = '听起来像是 App 用着不太顺手，要不要我把这句话记下来反馈给开发者？';
+import {
+  detectFeedbackIntent,
+  FEEDBACK_ASK_DETAIL_REPLY,
+  FEEDBACK_SAVED_TAIL,
+} from './feedback.js';
 
 /**
  * 主人和 AI 宠物的一对一对话服务。
@@ -25,7 +27,7 @@ export class PetService {
     this.chatLog = chatLog;
   }
 
-  async chat(agentId, text) {
+  async chat(agentId, text, options = {}) {
     const agent = this.agents.get(agentId);
     if (!agent) throw new Error(`未知 AI: ${agentId}`);
     const clean = requireText(text, {
@@ -44,10 +46,18 @@ export class PetService {
     // 主人交代「下次串门帮我问……」属于要带到串门的嘱托，不是查天气/搜索等技能请求：
     // 原话已经写进 personal 记忆（role=owner, kind=chat），这里不拦截，正常交给主人对话模型回应。
     const visitReminder = isVisitReminder(clean);
-    // 当前这句明确在说 App 本身的问题/建议/吐槽时，宠物先自然回应，并附带「是否反馈给开发者」的待确认草稿；
-    // 这里只返回草稿，绝不自动提交，也不把历史聊天记录塞进草稿。
+    // 聊天里的意见反馈：明确问题/建议由服务端在 onFeedback 回调里自动写入；只说「提交 bug」等空泛请求时只追问，不保存。
     const feedbackIntent = detectFeedbackIntent(clean);
     const skipSkills = visitReminder || Boolean(feedbackIntent);
+
+    if (feedbackIntent && feedbackIntent.kind === 'ask_detail') {
+      return this._reply(agent, FEEDBACK_ASK_DETAIL_REPLY);
+    }
+
+    let feedbackSaved = false;
+    if (feedbackIntent && feedbackIntent.kind === 'feedback') {
+      feedbackSaved = await this._saveFeedback(feedbackIntent, options);
+    }
 
     // 1. 能力缺口：还不会的事，先向技能商店找办法
     const gap = skipSkills ? null : this.skills.findGap(agent, clean);
@@ -75,20 +85,32 @@ export class PetService {
     // 3. 普通聊天：交给模型（MVP 默认是离线演示引擎）
     try {
       const reply = await this.provider.chatOwner({ agent, text: clean, history, memories });
-      if (feedbackIntent) {
-        const base = clipChars(String(reply ?? '').trim() || '嗯，我在听。', LIMITS.AI_REPLY_MAX_CHARS - FEEDBACK_REPLY_TAIL.length - 2);
-        return this._reply(agent, `${base}\n\n${FEEDBACK_REPLY_TAIL}`, { feedbackPrompt: feedbackIntent });
-      }
-      return this._reply(agent, reply);
+      return this._reply(agent, this._withFeedbackNotice(reply, feedbackSaved));
     } catch (err) {
       // 上游错误细节只进服务端日志，不返回给客户端
       console.error('chatOwner failed:', err && err.message ? err.message : err);
       const reply = '我刚刚有点走神，等会儿再陪你聊好不好？';
-      if (feedbackIntent) {
-        return this._reply(agent, `${reply}\n\n${FEEDBACK_REPLY_TAIL}`, { error: true, feedbackPrompt: feedbackIntent });
-      }
-      return this._reply(agent, reply, { error: true });
+      return this._reply(agent, this._withFeedbackNotice(reply, feedbackSaved), { error: true });
     }
+  }
+
+  async _saveFeedback(intent, options = {}) {
+    if (!intent || intent.kind !== 'feedback' || !options || typeof options.onFeedback !== 'function') return false;
+    try {
+      const outcome = await options.onFeedback({ content: intent.content, type: intent.type });
+      return Boolean(outcome && outcome.ok !== false);
+    } catch (err) {
+      // 反馈写入失败只记日志，不阻断正常聊天，也不在回复里说已反馈
+      console.error('feedback auto-save failed:', err && err.message ? err.message : err);
+      return false;
+    }
+  }
+
+  _withFeedbackNotice(reply, saved) {
+    const base = String(reply ?? '').trim() || '嗯，我在听。';
+    if (!saved || base.includes(FEEDBACK_SAVED_TAIL)) return base;
+    const safeBase = clipChars(base, Math.max(40, LIMITS.AI_REPLY_MAX_CHARS - FEEDBACK_SAVED_TAIL.length - 2));
+    return `${safeBase}\n\n${FEEDBACK_SAVED_TAIL}`;
   }
 
   _push(agent, role, text) {

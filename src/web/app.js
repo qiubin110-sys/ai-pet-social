@@ -40,8 +40,6 @@
   var obStep = 1;
   var roomEditDraft = null;
   var roomEditSaving = false;
-  var pendingFeedback = null;
-  var feedbackSubmitBusy = false;
   var myFeedback = [];
   var feedbackListLoaded = false;
   var feedbackListLoading = false;
@@ -224,8 +222,6 @@
     watchRoomMeta = null;
     expandedVisitId = null;
     expandedFriendId = null;
-    pendingFeedback = null;
-    feedbackSubmitBusy = false;
     myFeedback = [];
     feedbackListLoaded = false;
     feedbackListLoading = false;
@@ -660,24 +656,12 @@
       list.innerHTML = '<div class="msg ai"><span class="avatar mini">' + esc(o.avatar) + '</span>' +
         '<div class="bubble">' + esc(o.name) + ' 正在房间里发呆，先去打个招呼吧。</div></div>';
     } else {
-      var lastPetIndex = -1;
-      for (var li = 0; li < log.length; li++) {
-        if (log[li].role !== 'owner') lastPetIndex = li;
-      }
-      list.innerHTML = log.map(function (m, idx) {
+      list.innerHTML = log.map(function (m) {
         if (m.role === 'owner') {
           return '<div class="msg me"><div class="bubble">' + esc(m.text) + '</div></div>';
         }
-        var bubble = '<div class="bubble">' + esc(m.text) + '</div>';
-        var attachFeedback = pendingFeedback && (
-          (pendingFeedback.messageId && m.id === pendingFeedback.messageId) ||
-          (!pendingFeedback.messageId && idx === lastPetIndex)
-        );
-        if (!attachFeedback) {
-          return '<div class="msg ai"><span class="avatar mini">' + esc(o.avatar) + '</span>' + bubble + '</div>';
-        }
-        return '<div class="msg ai feedback-attached"><span class="avatar mini">' + esc(o.avatar) + '</span>' +
-          '<div class="msg-col">' + bubble + feedbackConfirmHtml(pendingFeedback) + '</div></div>';
+        return '<div class="msg ai"><span class="avatar mini">' + esc(o.avatar) + '</span>' +
+          '<div class="bubble">' + esc(m.text) + '</div></div>';
       }).join('');
     }
     scrollChatToBottom();
@@ -1674,58 +1658,6 @@
     };
   }
 
-  function feedbackConfirmHtml(feedback) {
-    if (!feedback) return '';
-    if (feedback.status === 'submitted') {
-      return '<div class="feedback-confirm submitted" data-feedback-confirm="1">' +
-        '<span class="feedback-done">已反馈 · #' + esc(feedback.feedbackId || '') + '</span>' +
-      '</div>';
-    }
-    var busy = feedback.status === 'submitting' || feedbackSubmitBusy;
-    return '<div class="feedback-confirm" data-feedback-confirm="1">' +
-      '<div class="feedback-confirm-summary">' + esc(feedback.summary || feedbackSummaryText(feedback.content, 48)) + '</div>' +
-      '<div class="feedback-confirm-actions">' +
-        '<button type="button" class="small-btn feedback-submit-btn" data-feedback-submit="1"' + (busy ? ' disabled' : '') + '>' + (busy ? '反馈中…' : '反馈给开发者') + '</button>' +
-        '<button type="button" class="ghost-btn feedback-dismiss-btn" data-feedback-dismiss="1"' + (busy ? ' disabled' : '') + '>算了</button>' +
-      '</div>' +
-    '</div>';
-  }
-
-  function dismissPendingFeedback() {
-    if (!pendingFeedback || pendingFeedback.status === 'submitted' || feedbackSubmitBusy) return;
-    pendingFeedback = null;
-    renderChat();
-  }
-
-  function submitPendingFeedback() {
-    if (!pendingFeedback || pendingFeedback.status === 'submitted' || feedbackSubmitBusy) return;
-    var draft = pendingFeedback;
-    feedbackSubmitBusy = true;
-    draft.status = 'submitting';
-    renderChat();
-    api('/api/feedback', {
-      method: 'POST',
-      body: Object.assign({ content: draft.content, type: draft.type || 'bug' }, feedbackContextPayload('home')),
-    }).then(function (res) {
-      var item = res && res.feedback ? res.feedback : null;
-      draft.status = 'submitted';
-      draft.feedbackId = item && item.id ? item.id : '';
-      feedbackSubmitBusy = false;
-      if (item) {
-        myFeedback = [item].concat((myFeedback || []).filter(function (x) { return x && x.id !== item.id; })).slice(0, 20);
-        feedbackListLoaded = true;
-        renderFeedbackList();
-      }
-      renderChat();
-      showToast('已反馈给开发者，谢谢你');
-    }).catch(function (err) {
-      draft.status = 'pending';
-      feedbackSubmitBusy = false;
-      renderChat();
-      showToast('反馈提交失败：' + ((err && err.message) || '请稍后再试'));
-    });
-  }
-
   function formatFeedbackTime(iso) {
     if (!iso) return '';
     var d = new Date(iso);
@@ -1921,21 +1853,9 @@
     list.appendChild(meRow);
     renderTypingInChat();
 
-    api('/api/chat', { method: 'POST', body: { text: clean } }).then(function (res) {
+    api('/api/chat', { method: 'POST', body: Object.assign({ text: clean }, feedbackContextPayload(currentView || 'home')) }).then(function (res) {
       if (res.learnedSkill) showToast(state.owner.name + ' 自己学会了「' + res.learnedSkill.name + '」');
       else if (res.proposal && res.proposal.status === 'pending') showToast(state.owner.name + ' 想学新技能，等你批准');
-      // 只有宠物识别到用户在说 App 本身的问题/建议时，才显示待确认条；这里绝不自动提交
-      if (res && res.feedbackPrompt) {
-        feedbackSubmitBusy = false;
-        pendingFeedback = {
-          messageId: res.message && res.message.id ? res.message.id : '',
-          content: res.feedbackPrompt.content || clean,
-          type: res.feedbackPrompt.type || 'bug',
-          summary: res.feedbackPrompt.summary || feedbackSummaryText(res.feedbackPrompt.content || clean, 48),
-          status: 'pending',
-          feedbackId: '',
-        };
-      }
       if (input && input.value.trim() === clean) input.value = '';
       return refreshState();
     }).catch(function (err) {
@@ -2295,17 +2215,6 @@
         return;
       }
 
-      // 聊天消息旁的反馈确认条：只有用户点「反馈给开发者」才提交
-      var feedbackSubmitBtn = target.closest('[data-feedback-submit]');
-      if (feedbackSubmitBtn) {
-        submitPendingFeedback();
-        return;
-      }
-      var feedbackDismissBtn = target.closest('[data-feedback-dismiss]');
-      if (feedbackDismissBtn) {
-        dismissPendingFeedback();
-        return;
-      }
       var feedbackDeleteBtn = target.closest('[data-delete-feedback]');
       if (feedbackDeleteBtn) {
         deleteFeedbackItem(feedbackDeleteBtn.getAttribute('data-delete-feedback'));

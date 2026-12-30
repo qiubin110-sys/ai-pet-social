@@ -504,8 +504,8 @@ export function createApp(options = {}) {
     return proposal;
   }
 
-  async function chat(text) {
-    const result = await pet.chat(ownerAgentId, text);
+  async function chat(text, options = {}) {
+    const result = await pet.chat(ownerAgentId, text, options);
     saveSoon();
     return result;
   }

@@ -626,9 +626,38 @@ export default {
           if (!(await userStore.consumeQuota(userId, 'chatCount', chatLimit))) {
             return jsonResponse({ error: '今天的聊天额度用完了，明天再来吧' }, 429);
           }
+          const ua = String(request.headers.get('user-agent') || '');
+          const fallbackPlatform = /android/i.test(ua) ? 'android' : /iphone|ipad|ios/i.test(ua) ? 'ios' : 'web';
+          const feedbackContext = extractFeedbackContext(body, {
+            page: 'unknown',
+            appVersion: APP_VERSION.versionName,
+            platform: fallbackPlatform,
+          });
           const initialState = await userStore.loadUserState(userId);
           const { app } = createRuntimeApp(env, initialState);
-          const result = await app.chat(cleanText);
+          const result = await app.chat(cleanText, {
+            onFeedback: async (draft) => {
+              try {
+                const record = buildFeedbackRecord({
+                  userId,
+                  content: draft.content,
+                  type: draft.type,
+                  context: feedbackContext,
+                  nowMs: Date.now(),
+                });
+                const saved = await userStore.createFeedbackWithDailyLimit(record, FEEDBACK_DAILY_LIMIT);
+                if (!saved) {
+                  console.warn('feedback auto-save skipped: daily limit reached');
+                  return { ok: false, reason: 'daily_limit' };
+                }
+                return { ok: true, id: record.id };
+              } catch (err) {
+                // 自动记录失败只记日志，不影响宠物正常回复，也不要说已反馈
+                console.error('feedback auto-save failed:', err && err.message ? err.message : err);
+                return { ok: false, reason: 'error' };
+              }
+            },
+          });
           await userStore.saveUserState(userId, app.serialize());
           return jsonResponse({ ok: true, ...result });
         } finally {

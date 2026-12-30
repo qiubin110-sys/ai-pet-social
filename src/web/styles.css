@@ -1256,25 +1256,3 @@ html.native-app .web-download-entry { display: none !important; }
 .feedback-item-content { margin: 7px 0 5px; font-size: 12px; line-height: 1.55; color: #4a3d5c; overflow-wrap: anywhere; white-space: pre-wrap; }
 .feedback-item-time { font-size: 10.5px; color: #a195b1; }
 .feedback-list .empty-tip { padding: 14px 8px; }
-
-/* 聊天消息旁的轻量反馈确认条 */
-.msg.ai.feedback-attached { align-items: flex-start; }
-.msg-col { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0; max-width: 82%; }
-.msg-col .bubble { max-width: 100%; }
-.feedback-confirm {
-  max-width: 100%;
-  padding: 8px 10px;
-  border-radius: 14px;
-  background: #fff8f2;
-  border: 1px solid #ffd9c8;
-  box-shadow: 0 4px 12px rgba(235, 140, 122, 0.12);
-  color: #6b4c42;
-  font-size: 11.5px;
-  line-height: 1.5;
-}
-.feedback-confirm-summary { margin-bottom: 6px; overflow-wrap: anywhere; }
-.feedback-confirm-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.feedback-confirm .small-btn { padding: 5px 10px; font-size: 11px; }
-.feedback-confirm .ghost-btn { padding: 5px 10px; font-size: 11px; border-radius: 99px; box-shadow: none; }
-.feedback-confirm.submitted { background: #eefaf4; border-color: #cbeedc; color: #36765c; font-weight: 700; }
-.feedback-confirm .feedback-done { font-size: 11.5px; }
