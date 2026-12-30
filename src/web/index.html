@@ -354,6 +354,17 @@
           </div>
 
           <div class="card settings-card">
+            <div class="card-head">意见反馈</div>
+            <div class="settings-row">
+              <div>
+                <b>意见反馈</b>
+                <small>遇到问题、想吐槽或提建议，都可以告诉我们</small>
+              </div>
+              <button type="button" class="ghost-btn feedback-entry-btn" id="openFeedbackBtn" data-open-feedback="1">意见反馈 ›</button>
+            </div>
+          </div>
+
+          <div class="card settings-card">
             <div class="card-head">应用更新 <em id="settingsVersionLabel">—</em></div>
             <p class="settings-note" id="updateStatus">点击检查是否有新版本。</p>
             <div class="settings-actions">
@@ -460,6 +471,34 @@
               <button type="submit" class="primary-btn" id="roomEditSaveBtn">保存</button>
             </div>
           </form>
+        </div>
+      </div>
+
+      <!-- 意见反馈底部弹层 -->
+      <div class="sheet-mask" id="feedbackMask" aria-hidden="true">
+        <div class="sheet feedback-sheet" role="dialog" aria-modal="true" aria-labelledby="feedbackTitle">
+          <div class="sheet-handle"></div>
+          <div class="sheet-head">
+            <b id="feedbackTitle">意见反馈</b>
+            <button type="button" class="close-btn" id="closeFeedbackBtn" aria-label="关闭">✕</button>
+          </div>
+          <form id="feedbackForm" autocomplete="off">
+            <label class="ob-label" for="feedbackContent">反馈内容 <small class="room-edit-limit">必填，2–500 字</small></label>
+            <textarea class="ob-input feedback-textarea" id="feedbackContent" maxlength="500" minlength="2" rows="4" placeholder="遇到什么问题、希望加什么功能，都可以写在这里…" required></textarea>
+            <div class="feedback-count" id="feedbackCount">0 / 500</div>
+            <label class="ob-label" for="feedbackType">反馈类型</label>
+            <select class="ob-input feedback-select" id="feedbackType">
+              <option value="bug">问题反馈</option>
+              <option value="suggestion">功能建议</option>
+              <option value="other">其他</option>
+            </select>
+            <div class="feedback-error" id="feedbackError" role="alert"></div>
+            <button type="submit" class="primary-btn feedback-submit-btn" id="feedbackSubmitBtn">提交反馈</button>
+          </form>
+          <div class="feedback-list-wrap">
+            <div class="feedback-list-head"><b>我的反馈</b><em id="feedbackListCount"></em></div>
+            <div id="feedbackList" class="feedback-list"><div class="empty-tip">还没有反馈记录</div></div>
+          </div>
         </div>
       </div>
 

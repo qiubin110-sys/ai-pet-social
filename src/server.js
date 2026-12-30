@@ -19,6 +19,13 @@ import {
 } from './core/daily.js';
 import { APP_VERSION } from './core/app-version.js';
 import {
+  FEEDBACK_DAILY_LIMIT,
+  FEEDBACK_LIST_LIMIT,
+  buildFeedbackRecord,
+  extractFeedbackContext,
+  publicFeedback,
+} from './core/feedback.js';
+import {
   hashPassword,
   verifyPassword,
   verifyPasswordDummy,
@@ -529,6 +536,48 @@ export function createServer({
           app.flush();
           const state = await stateWithVisits(snapshot, userStore, auth.user.id);
           return json(res, 200, { ok: true, state });
+        }
+
+        if (pathname === '/api/feedback' && req.method === 'GET') {
+          const rows = await userStore.listFeedback(auth.user.id, FEEDBACK_LIST_LIMIT);
+          const items = rows.map(publicFeedback).filter(Boolean);
+          return json(res, 200, { ok: true, feedback: items, items });
+        }
+
+        if (pathname === '/api/feedback' && req.method === 'POST') {
+          const body = await readJson(req, 16 * 1024);
+          const ua = String(req.headers['user-agent'] || '');
+          const fallbackPlatform = /android/i.test(ua) ? 'android' : /iphone|ipad|ios/i.test(ua) ? 'ios' : 'web';
+          const context = extractFeedbackContext(body, {
+            page: 'unknown',
+            appVersion: APP_VERSION.versionName,
+            platform: fallbackPlatform,
+          });
+          const record = buildFeedbackRecord({
+            userId: auth.user.id,
+            content: body.content,
+            type: body.type,
+            context,
+            nowMs: nowMs(),
+          });
+          const saved = await withUserLock(auth.user.id, async () => {
+            const used = await userStore.countFeedbackForDay(auth.user.id, record.day);
+            if (used >= FEEDBACK_DAILY_LIMIT) {
+              throw httpError(429, `今天的反馈次数已达上限（最多 ${FEEDBACK_DAILY_LIMIT} 条），明天再来吧`);
+            }
+            await userStore.insertFeedback(record);
+            return record;
+          });
+          return json(res, 200, { ok: true, feedback: publicFeedback(saved) });
+        }
+
+        const deleteFeedbackMatch = pathname.match(/^\/api\/feedback\/([^/]+)$/);
+        if (deleteFeedbackMatch && req.method === 'DELETE') {
+          const feedbackId = deleteFeedbackMatch[1];
+          if (!feedbackId || feedbackId.length > 80) return json(res, 404, { error: '反馈不存在' });
+          const row = await withUserLock(auth.user.id, () => userStore.deleteFeedback(feedbackId, auth.user.id));
+          if (!row) return json(res, 404, { error: '反馈不存在' });
+          return json(res, 200, { ok: true, deleted: true, id: feedbackId });
         }
 
         if (pathname === '/api/chat' && req.method === 'POST') {

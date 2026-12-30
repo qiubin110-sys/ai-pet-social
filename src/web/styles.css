@@ -1206,3 +1206,75 @@ html.native-app .web-download-entry { display: none !important; }
   .pet-glow { width: 132px; height: 132px; }
   .chat-list { max-height: 150px; }
 }
+
+/* ===== 意见反馈：设置入口 / 底部弹层 / 聊天确认条 ===== */
+.feedback-entry-btn {
+  flex: none;
+  padding: 9px 12px;
+  border-radius: 14px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.feedback-sheet { max-height: 88%; }
+.feedback-sheet .ob-label { margin: 10px 2px 5px; }
+.feedback-sheet .ob-input { font-size: 14px; padding: 11px 12px; border-radius: 14px; box-shadow: 0 4px 12px rgba(120, 90, 140, 0.08); }
+.feedback-textarea { resize: vertical; min-height: 88px; max-height: 180px; font-family: inherit; line-height: 1.55; }
+.feedback-count { margin: 4px 2px 0; text-align: right; font-size: 10.5px; color: #a195b1; }
+.feedback-select { width: 100%; appearance: auto; background: #fff; color: var(--ink); }
+.feedback-error { min-height: 17px; margin: 7px 2px 0; font-size: 11.5px; color: #c65f5f; line-height: 1.4; }
+.feedback-submit-btn { width: 100%; margin-top: 6px; padding: 12px 14px; border-radius: 16px; font-size: 13.5px; }
+.feedback-submit-btn:disabled { opacity: 0.55; cursor: default; }
+.feedback-list-wrap { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--soft-line); }
+.feedback-list-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; font-size: 14px; }
+.feedback-list-head em { font-style: normal; font-size: 10.5px; color: #a195b1; font-weight: 500; }
+.feedback-list { display: flex; flex-direction: column; gap: 8px; }
+.feedback-item {
+  padding: 10px 11px;
+  border-radius: 15px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 4px 12px rgba(120, 90, 140, 0.06);
+}
+.feedback-item-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.feedback-type { font-size: 10.5px; font-weight: 700; color: #8b6aa0; background: #f0e8fb; border-radius: 99px; padding: 3px 8px; }
+.feedback-status { font-size: 10.5px; font-weight: 700; border-radius: 99px; padding: 3px 8px; }
+.feedback-status.status-pending { color: #a16b3e; background: #fff0dd; }
+.feedback-status.status-processing { color: #5674a8; background: #e7efff; }
+.feedback-status.status-fixed { color: #2f8c69; background: #e6f7f0; }
+.feedback-status.status-rejected { color: #8d819c; background: #f0edf5; }
+.feedback-delete-btn {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: #b67c75;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 3px 4px;
+}
+.feedback-delete-btn:disabled { opacity: 0.5; cursor: default; }
+.feedback-item-content { margin: 7px 0 5px; font-size: 12px; line-height: 1.55; color: #4a3d5c; overflow-wrap: anywhere; white-space: pre-wrap; }
+.feedback-item-time { font-size: 10.5px; color: #a195b1; }
+.feedback-list .empty-tip { padding: 14px 8px; }
+
+/* 聊天消息旁的轻量反馈确认条 */
+.msg.ai.feedback-attached { align-items: flex-start; }
+.msg-col { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0; max-width: 82%; }
+.msg-col .bubble { max-width: 100%; }
+.feedback-confirm {
+  max-width: 100%;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: #fff8f2;
+  border: 1px solid #ffd9c8;
+  box-shadow: 0 4px 12px rgba(235, 140, 122, 0.12);
+  color: #6b4c42;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.feedback-confirm-summary { margin-bottom: 6px; overflow-wrap: anywhere; }
+.feedback-confirm-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.feedback-confirm .small-btn { padding: 5px 10px; font-size: 11px; }
+.feedback-confirm .ghost-btn { padding: 5px 10px; font-size: 11px; border-radius: 99px; box-shadow: none; }
+.feedback-confirm.submitted { background: #eefaf4; border-color: #cbeedc; color: #36765c; font-weight: 700; }
+.feedback-confirm .feedback-done { font-size: 11.5px; }

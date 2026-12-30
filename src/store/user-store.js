@@ -14,12 +14,85 @@ export class JsonUserStore {
     this.dataDir = dataDir;
     this.authFile = path.join(dataDir, 'auth.json');
     this.visitsFile = path.join(dataDir, 'visits.json');
+    this.feedbackFile = path.join(dataDir, 'feedback.json');
     this.usersDir = path.join(dataDir, 'users');
     this.legacyStateFile = path.join(dataDir, 'state.json');
     this.auth = { version: 1, users: [], sessions: [], legacyClaimedBy: null };
     this.visits = [];
+    this.feedback = [];
     this.loadAuth();
     this.loadVisits();
+    this.loadFeedback();
+  }
+
+  loadFeedback() {
+    try {
+      if (!fs.existsSync(this.feedbackFile)) return;
+      const parsed = JSON.parse(fs.readFileSync(this.feedbackFile, 'utf8'));
+      this.feedback = Array.isArray(parsed) ? parsed : Array.isArray(parsed && parsed.feedback) ? parsed.feedback : [];
+    } catch {
+      this.feedback = [];
+    }
+  }
+
+  saveFeedback() {
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    const tmp = `${this.feedbackFile}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, feedback: this.feedback }), 'utf8');
+    fs.renameSync(tmp, this.feedbackFile);
+  }
+
+  async countFeedbackForDay(userId, day) {
+    if (!userId || !day) return 0;
+    return this.feedback.filter((item) => item && item.userId === userId && item.day === day).length;
+  }
+
+  async insertFeedback(row) {
+    if (!row || !row.id || !row.userId) throw new Error('反馈记录格式不正确');
+    if (this.feedback.some((item) => item.id === row.id)) return { ...row };
+    const record = {
+      id: row.id,
+      userId: row.userId,
+      content: row.content || '',
+      type: row.type || 'bug',
+      status: row.status || 'pending',
+      page: row.page || '',
+      appVersion: row.appVersion || row.app_version || '',
+      platform: row.platform || '',
+      day: row.day || '',
+      createdAt: row.createdAt || row.created_at || new Date().toISOString(),
+      updatedAt: row.updatedAt || row.updated_at || row.createdAt || row.created_at || new Date().toISOString(),
+    };
+    this.feedback.push(record);
+    this.saveFeedback();
+    return { ...record };
+  }
+
+  /** 与 D1UserStore 对齐：超过单用户每日上限时返回 null。调用方（Node 路由）在外层加用户锁保证串行。 */
+  async createFeedbackWithDailyLimit(row, dailyLimit = 10) {
+    const limitSafe = Math.max(1, Math.floor(Number(dailyLimit) || 10));
+    const used = await this.countFeedbackForDay(row && row.userId, row && row.day);
+    if (used >= limitSafe) return null;
+    return this.insertFeedback(row);
+  }
+
+  async listFeedback(userId, limit = 20) {
+    if (!userId) return [];
+    const max = Math.max(1, Math.min(50, Number(limit) || 20));
+    return this.feedback
+      .filter((item) => item && item.userId === userId)
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || String(b.id).localeCompare(String(a.id)))
+      .slice(0, max)
+      .map((item) => ({ ...item }));
+  }
+
+  /** 删除自己的反馈：不存在或不属于当前用户一律返回 null，不泄露别人的记录 */
+  async deleteFeedback(id, userId) {
+    const idx = this.feedback.findIndex((item) => item && item.id === id && item.userId === userId);
+    if (idx < 0) return null;
+    const [removed] = this.feedback.splice(idx, 1);
+    this.saveFeedback();
+    return { ...removed };
   }
 
   loadVisits() {

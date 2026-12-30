@@ -25,6 +25,13 @@ import {
   shouldPauseAutoVisit,
 } from './core/daily.js';
 import { APP_VERSION } from './core/app-version.js';
+import {
+  FEEDBACK_DAILY_LIMIT,
+  FEEDBACK_LIST_LIMIT,
+  buildFeedbackRecord,
+  extractFeedbackContext,
+  publicFeedback,
+} from './core/feedback.js';
 import { httpError, publicErrorMessage, statusForError } from './core/errors.js';
 import { LIMITS, countChars, requireText } from './core/moderation.js';
 import {
@@ -563,6 +570,44 @@ export default {
         } finally {
           await userStore.releaseLock(userId).catch(() => {});
         }
+      }
+
+      if (pathname === '/api/feedback' && method === 'GET') {
+        const rows = await userStore.listFeedback(userId, FEEDBACK_LIST_LIMIT);
+        const items = (rows || []).map(publicFeedback).filter(Boolean);
+        return jsonResponse({ ok: true, feedback: items, items });
+      }
+
+      if (pathname === '/api/feedback' && method === 'POST') {
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        const ua = String(request.headers.get('user-agent') || '');
+        const fallbackPlatform = /android/i.test(ua) ? 'android' : /iphone|ipad|ios/i.test(ua) ? 'ios' : 'web';
+        const context = extractFeedbackContext(body, {
+          page: 'unknown',
+          appVersion: APP_VERSION.versionName,
+          platform: fallbackPlatform,
+        });
+        const record = buildFeedbackRecord({
+          userId,
+          content: body.content,
+          type: body.type,
+          context,
+          nowMs: Date.now(),
+        });
+        const saved = await userStore.createFeedbackWithDailyLimit(record, FEEDBACK_DAILY_LIMIT);
+        if (!saved) {
+          return jsonResponse({ error: `今天的反馈次数已达上限（最多 ${FEEDBACK_DAILY_LIMIT} 条），明天再来吧` }, 429);
+        }
+        return jsonResponse({ ok: true, feedback: publicFeedback(saved) });
+      }
+
+      const deleteFeedbackMatch = pathname.match(/^\/api\/feedback\/([^/]+)$/);
+      if (deleteFeedbackMatch && method === 'DELETE') {
+        const feedbackId = deleteFeedbackMatch[1];
+        if (!feedbackId || feedbackId.length > 80) return jsonResponse({ error: '反馈不存在' }, 404);
+        const row = await userStore.deleteFeedback(feedbackId, userId);
+        if (!row) return jsonResponse({ error: '反馈不存在' }, 404);
+        return jsonResponse({ ok: true, deleted: true, id: feedbackId });
       }
 
       if (pathname === '/api/chat' && method === 'POST') {

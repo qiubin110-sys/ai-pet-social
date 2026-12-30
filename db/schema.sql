@@ -84,3 +84,22 @@ CREATE TABLE IF NOT EXISTS room_visits (
 CREATE INDEX IF NOT EXISTS idx_room_visits_host_time ON room_visits(host_user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_room_visits_visitor_time ON room_visits(visitor_user_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_room_visits_viewer_time ON room_visits(viewer_user_id, created_at);
+
+-- 意见反馈：用户提交的问题/建议/其他反馈（只保存用户确认的反馈原文与自动上下文，不保存聊天记录）
+CREATE TABLE IF NOT EXISTS feedback (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  content TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'bug',
+  status TEXT NOT NULL DEFAULT 'pending',
+  page TEXT NOT NULL DEFAULT 'unknown',
+  app_version TEXT NOT NULL DEFAULT '',
+  platform TEXT NOT NULL DEFAULT '',
+  day TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_feedback_user_time ON feedback(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_feedback_user_day ON feedback(user_id, day);

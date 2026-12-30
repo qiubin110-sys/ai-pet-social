@@ -2,10 +2,14 @@ import { newId } from './ids.js';
 import { addPersonalMemory, relevantMemories, isVisitReminder } from './memory.js';
 import {
   LIMITS,
+  clipChars,
   moderationCategory,
   moderateOutput,
   requireText,
 } from './moderation.js';
+import { detectFeedbackIntent } from './feedback.js';
+
+const FEEDBACK_REPLY_TAIL = '听起来像是 App 用着不太顺手，要不要我把这句话记下来反馈给开发者？';
 
 /**
  * 主人和 AI 宠物的一对一对话服务。
@@ -40,9 +44,13 @@ export class PetService {
     // 主人交代「下次串门帮我问……」属于要带到串门的嘱托，不是查天气/搜索等技能请求：
     // 原话已经写进 personal 记忆（role=owner, kind=chat），这里不拦截，正常交给主人对话模型回应。
     const visitReminder = isVisitReminder(clean);
+    // 当前这句明确在说 App 本身的问题/建议/吐槽时，宠物先自然回应，并附带「是否反馈给开发者」的待确认草稿；
+    // 这里只返回草稿，绝不自动提交，也不把历史聊天记录塞进草稿。
+    const feedbackIntent = detectFeedbackIntent(clean);
+    const skipSkills = visitReminder || Boolean(feedbackIntent);
 
     // 1. 能力缺口：还不会的事，先向技能商店找办法
-    const gap = visitReminder ? null : this.skills.findGap(agent, clean);
+    const gap = skipSkills ? null : this.skills.findGap(agent, clean);
     if (gap) {
       const reason = `主人提到「${gap.matchedText || gap.skill.name}」，我还不会。`;
       const proposal = this.skills.requestSkill(agent, gap.skill.id, reason);
@@ -57,7 +65,7 @@ export class PetService {
     }
 
     // 2. 已经学会的技能：直接使用
-    const installed = visitReminder ? null : this.skills.matchInstalled(agent, clean);
+    const installed = skipSkills ? null : this.skills.matchInstalled(agent, clean);
     if (installed) {
       const result = this.skills.execute(agent, installed.id, clean);
       const reply = `我学会了「${installed.name}」，刚帮你试了一下：${result.text}`;
@@ -67,11 +75,18 @@ export class PetService {
     // 3. 普通聊天：交给模型（MVP 默认是离线演示引擎）
     try {
       const reply = await this.provider.chatOwner({ agent, text: clean, history, memories });
+      if (feedbackIntent) {
+        const base = clipChars(String(reply ?? '').trim() || '嗯，我在听。', LIMITS.AI_REPLY_MAX_CHARS - FEEDBACK_REPLY_TAIL.length - 2);
+        return this._reply(agent, `${base}\n\n${FEEDBACK_REPLY_TAIL}`, { feedbackPrompt: feedbackIntent });
+      }
       return this._reply(agent, reply);
     } catch (err) {
       // 上游错误细节只进服务端日志，不返回给客户端
       console.error('chatOwner failed:', err && err.message ? err.message : err);
       const reply = '我刚刚有点走神，等会儿再陪你聊好不好？';
+      if (feedbackIntent) {
+        return this._reply(agent, `${reply}\n\n${FEEDBACK_REPLY_TAIL}`, { error: true, feedbackPrompt: feedbackIntent });
+      }
       return this._reply(agent, reply, { error: true });
     }
   }

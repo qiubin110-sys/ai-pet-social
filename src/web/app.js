@@ -40,6 +40,14 @@
   var obStep = 1;
   var roomEditDraft = null;
   var roomEditSaving = false;
+  var pendingFeedback = null;
+  var feedbackSubmitBusy = false;
+  var myFeedback = [];
+  var feedbackListLoaded = false;
+  var feedbackListLoading = false;
+  var feedbackSubmitting = false;
+  var feedbackDeleting = {};
+  var FEEDBACK_TYPE_LABELS = { bug: '问题反馈', suggestion: '功能建议', other: '其他' };
   var ROOM_QUICK_TAGS = ['音乐', '夜聊', '慢生活', '植物', '电影', '散步'];
   var ROOM_ADMISSION_DESC = {
     knock: '朋友来敲门，它同意后进门',
@@ -216,6 +224,18 @@
     watchRoomMeta = null;
     expandedVisitId = null;
     expandedFriendId = null;
+    pendingFeedback = null;
+    feedbackSubmitBusy = false;
+    myFeedback = [];
+    feedbackListLoaded = false;
+    feedbackListLoading = false;
+    feedbackSubmitting = false;
+    feedbackDeleting = {};
+    var feedbackMask = $('#feedbackMask');
+    if (feedbackMask) {
+      feedbackMask.classList.remove('open');
+      feedbackMask.setAttribute('aria-hidden', 'true');
+    }
     setAuthMode(mode || 'login');
     setConn(false, '请先登录');
   }
@@ -640,12 +660,24 @@
       list.innerHTML = '<div class="msg ai"><span class="avatar mini">' + esc(o.avatar) + '</span>' +
         '<div class="bubble">' + esc(o.name) + ' 正在房间里发呆，先去打个招呼吧。</div></div>';
     } else {
-      list.innerHTML = log.map(function (m) {
+      var lastPetIndex = -1;
+      for (var li = 0; li < log.length; li++) {
+        if (log[li].role !== 'owner') lastPetIndex = li;
+      }
+      list.innerHTML = log.map(function (m, idx) {
         if (m.role === 'owner') {
           return '<div class="msg me"><div class="bubble">' + esc(m.text) + '</div></div>';
         }
-        return '<div class="msg ai"><span class="avatar mini">' + esc(o.avatar) + '</span>' +
-          '<div class="bubble">' + esc(m.text) + '</div></div>';
+        var bubble = '<div class="bubble">' + esc(m.text) + '</div>';
+        var attachFeedback = pendingFeedback && (
+          (pendingFeedback.messageId && m.id === pendingFeedback.messageId) ||
+          (!pendingFeedback.messageId && idx === lastPetIndex)
+        );
+        if (!attachFeedback) {
+          return '<div class="msg ai"><span class="avatar mini">' + esc(o.avatar) + '</span>' + bubble + '</div>';
+        }
+        return '<div class="msg ai feedback-attached"><span class="avatar mini">' + esc(o.avatar) + '</span>' +
+          '<div class="msg-col">' + bubble + feedbackConfirmHtml(pendingFeedback) + '</div></div>';
       }).join('');
     }
     scrollChatToBottom();
@@ -1613,6 +1645,261 @@
 
   /* ================= 交互动作 ================= */
 
+  function feedbackSummaryText(text, maxLen) {
+    var oneLine = String(text == null ? '' : text).replace(/\s+/g, ' ').trim();
+    var limit = maxLen || 48;
+    var chars = Array.from ? Array.from(oneLine) : oneLine.split('');
+    if (chars.length <= limit) return oneLine;
+    return chars.slice(0, Math.max(1, limit - 1)).join('') + '…';
+  }
+
+  function feedbackPlatform() {
+    if (isNativeApp()) {
+      try {
+        var cap = window.Capacitor;
+        var platform = cap && cap.getPlatform ? cap.getPlatform() : '';
+        return platform && platform !== 'web' ? String(platform) : 'android';
+      } catch (e) {
+        return 'android';
+      }
+    }
+    return 'web';
+  }
+
+  function feedbackContextPayload(page) {
+    return {
+      page: page || currentView || 'home',
+      appVersion: appInfo && appInfo.versionName ? appInfo.versionName : '',
+      platform: feedbackPlatform(),
+    };
+  }
+
+  function feedbackConfirmHtml(feedback) {
+    if (!feedback) return '';
+    if (feedback.status === 'submitted') {
+      return '<div class="feedback-confirm submitted" data-feedback-confirm="1">' +
+        '<span class="feedback-done">已反馈 · #' + esc(feedback.feedbackId || '') + '</span>' +
+      '</div>';
+    }
+    var busy = feedback.status === 'submitting' || feedbackSubmitBusy;
+    return '<div class="feedback-confirm" data-feedback-confirm="1">' +
+      '<div class="feedback-confirm-summary">' + esc(feedback.summary || feedbackSummaryText(feedback.content, 48)) + '</div>' +
+      '<div class="feedback-confirm-actions">' +
+        '<button type="button" class="small-btn feedback-submit-btn" data-feedback-submit="1"' + (busy ? ' disabled' : '') + '>' + (busy ? '反馈中…' : '反馈给开发者') + '</button>' +
+        '<button type="button" class="ghost-btn feedback-dismiss-btn" data-feedback-dismiss="1"' + (busy ? ' disabled' : '') + '>算了</button>' +
+      '</div>' +
+    '</div>';
+  }
+
+  function dismissPendingFeedback() {
+    if (!pendingFeedback || pendingFeedback.status === 'submitted' || feedbackSubmitBusy) return;
+    pendingFeedback = null;
+    renderChat();
+  }
+
+  function submitPendingFeedback() {
+    if (!pendingFeedback || pendingFeedback.status === 'submitted' || feedbackSubmitBusy) return;
+    var draft = pendingFeedback;
+    feedbackSubmitBusy = true;
+    draft.status = 'submitting';
+    renderChat();
+    api('/api/feedback', {
+      method: 'POST',
+      body: Object.assign({ content: draft.content, type: draft.type || 'bug' }, feedbackContextPayload('home')),
+    }).then(function (res) {
+      var item = res && res.feedback ? res.feedback : null;
+      draft.status = 'submitted';
+      draft.feedbackId = item && item.id ? item.id : '';
+      feedbackSubmitBusy = false;
+      if (item) {
+        myFeedback = [item].concat((myFeedback || []).filter(function (x) { return x && x.id !== item.id; })).slice(0, 20);
+        feedbackListLoaded = true;
+        renderFeedbackList();
+      }
+      renderChat();
+      showToast('已反馈给开发者，谢谢你');
+    }).catch(function (err) {
+      draft.status = 'pending';
+      feedbackSubmitBusy = false;
+      renderChat();
+      showToast('反馈提交失败：' + ((err && err.message) || '请稍后再试'));
+    });
+  }
+
+  function formatFeedbackTime(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    try {
+      return d.toLocaleString('zh-CN', {
+        year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false,
+      });
+    } catch (e) {
+      return d.toLocaleString();
+    }
+  }
+
+  function feedbackStatusMeta(status) {
+    var key = String(status || 'pending');
+    if (key === 'processing' || key === 'in_progress') return { label: '处理中', cls: 'status-processing' };
+    if (key === 'fixed' || key === 'resolved') return { label: '已修复', cls: 'status-fixed' };
+    if (key === 'rejected' || key === 'wontfix') return { label: '暂不处理', cls: 'status-rejected' };
+    return { label: '待处理', cls: 'status-pending' };
+  }
+
+  function renderFeedbackList(errorText) {
+    var listEl = $('#feedbackList');
+    if (!listEl) return;
+    var countEl = $('#feedbackListCount');
+    if (countEl) countEl.textContent = myFeedback.length ? ('最近 ' + myFeedback.length + ' 条') : '';
+    if (!myFeedback.length) {
+      var tip = errorText ? ('加载失败：' + errorText) : (feedbackListLoading ? '正在加载…' : '还没有反馈记录');
+      listEl.innerHTML = '<div class="empty-tip">' + esc(tip) + '</div>';
+      return;
+    }
+    listEl.innerHTML = myFeedback.map(function (item) {
+      if (!item || !item.id) return '';
+      var statusMeta = feedbackStatusMeta(item.status);
+      var typeLabel = FEEDBACK_TYPE_LABELS[item.type] || '问题反馈';
+      var deleting = Boolean(feedbackDeleting[item.id]);
+      return '<div class="feedback-item" data-feedback-id="' + esc(item.id) + '">' +
+        '<div class="feedback-item-top">' +
+          '<span class="feedback-type">' + esc(typeLabel) + '</span>' +
+          '<span class="feedback-status ' + statusMeta.cls + '">' + esc(statusMeta.label) + '</span>' +
+          '<button type="button" class="feedback-delete-btn" data-delete-feedback="' + esc(item.id) + '"' + (deleting ? ' disabled' : '') + '>' + (deleting ? '删除中…' : '删除') + '</button>' +
+        '</div>' +
+        '<p class="feedback-item-content">' + esc(feedbackSummaryText(item.content, 120)) + '</p>' +
+        '<small class="feedback-item-time">' + esc(formatFeedbackTime(item.createdAt)) + '</small>' +
+      '</div>';
+    }).join('');
+  }
+
+  function loadMyFeedback() {
+    if (feedbackListLoading) return;
+    feedbackListLoading = true;
+    if (!myFeedback.length) renderFeedbackList();
+    api('/api/feedback').then(function (res) {
+      feedbackListLoading = false;
+      feedbackListLoaded = true;
+      var list = res && (res.feedback || res.items);
+      myFeedback = Array.isArray(list) ? list.slice(0, 20) : [];
+      renderFeedbackList();
+    }).catch(function (err) {
+      feedbackListLoading = false;
+      renderFeedbackList((err && err.message) || '请稍后再试');
+    });
+  }
+
+  function openFeedbackSheet() {
+    var mask = $('#feedbackMask');
+    if (!mask) return;
+    mask.classList.add('open');
+    mask.setAttribute('aria-hidden', 'false');
+    var errorEl = $('#feedbackError');
+    if (errorEl) errorEl.textContent = '';
+    updateFeedbackCount();
+    if (feedbackListLoaded) renderFeedbackList();
+    else {
+      myFeedback = [];
+      renderFeedbackList();
+      loadMyFeedback();
+    }
+    if (feedbackListLoaded && !feedbackListLoading) loadMyFeedback();
+  }
+
+  function closeFeedbackSheet() {
+    var mask = $('#feedbackMask');
+    if (!mask) return;
+    mask.classList.remove('open');
+    mask.setAttribute('aria-hidden', 'true');
+  }
+
+  function updateFeedbackCount() {
+    var input = $('#feedbackContent');
+    var countEl = $('#feedbackCount');
+    if (!countEl) return;
+    var text = input ? input.value : '';
+    var len = Array.from ? Array.from(text).length : text.length;
+    countEl.textContent = len + ' / 500';
+  }
+
+  function showFeedbackError(msg) {
+    var errorEl = $('#feedbackError');
+    if (errorEl) errorEl.textContent = msg || '';
+    if (msg) showToast(msg);
+  }
+
+  function submitFeedbackForm() {
+    if (feedbackSubmitting) return;
+    var input = $('#feedbackContent');
+    var typeEl = $('#feedbackType');
+    var btn = $('#feedbackSubmitBtn');
+    var raw = input ? input.value : '';
+    var clean = raw.trim();
+    var len = Array.from ? Array.from(clean).length : clean.length;
+    if (!clean) {
+      showFeedbackError('反馈内容不能为空');
+      return;
+    }
+    if (len < 2) {
+      showFeedbackError('反馈内容至少写 2 个字');
+      return;
+    }
+    if (len > 500) {
+      showFeedbackError('反馈内容太长了（最多 500 字）');
+      return;
+    }
+    showFeedbackError('');
+    feedbackSubmitting = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '提交中…';
+    }
+    api('/api/feedback', {
+      method: 'POST',
+      body: Object.assign({ content: clean, type: typeEl ? typeEl.value : 'bug' }, feedbackContextPayload('settings')),
+    }).then(function (res) {
+      var item = res && res.feedback ? res.feedback : null;
+      if (input) input.value = '';
+      updateFeedbackCount();
+      if (item) {
+        myFeedback = [item].concat((myFeedback || []).filter(function (x) { return x && x.id !== item.id; })).slice(0, 20);
+        feedbackListLoaded = true;
+        renderFeedbackList();
+      } else {
+        loadMyFeedback();
+      }
+      showToast(item ? ('反馈已提交 · #' + item.id) : '反馈已提交，谢谢你');
+    }).catch(function (err) {
+      var msg = (err && err.message) || '请稍后再试';
+      var errorEl = $('#feedbackError');
+      if (errorEl) errorEl.textContent = '提交失败：' + msg + '（可以修改后再试）';
+      showToast('提交失败：' + msg);
+    }).finally(function () {
+      feedbackSubmitting = false;
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '提交反馈';
+      }
+    });
+  }
+
+  function deleteFeedbackItem(id) {
+    if (!id || feedbackDeleting[id]) return;
+    feedbackDeleting[id] = true;
+    renderFeedbackList();
+    api('/api/feedback/' + encodeURIComponent(id), { method: 'DELETE' }).then(function () {
+      delete feedbackDeleting[id];
+      myFeedback = (myFeedback || []).filter(function (item) { return item && item.id !== id; });
+      renderFeedbackList();
+      showToast('已删除这条反馈');
+    }).catch(function (err) {
+      delete feedbackDeleting[id];
+      renderFeedbackList();
+      showToast('删除失败：' + ((err && err.message) || '请稍后再试'));
+    });
+  }
+
   function submitChat(text) {
     var clean = String(text || '').trim();
     if (!clean || sending) return;
@@ -1637,6 +1924,18 @@
     api('/api/chat', { method: 'POST', body: { text: clean } }).then(function (res) {
       if (res.learnedSkill) showToast(state.owner.name + ' 自己学会了「' + res.learnedSkill.name + '」');
       else if (res.proposal && res.proposal.status === 'pending') showToast(state.owner.name + ' 想学新技能，等你批准');
+      // 只有宠物识别到用户在说 App 本身的问题/建议时，才显示待确认条；这里绝不自动提交
+      if (res && res.feedbackPrompt) {
+        feedbackSubmitBusy = false;
+        pendingFeedback = {
+          messageId: res.message && res.message.id ? res.message.id : '',
+          content: res.feedbackPrompt.content || clean,
+          type: res.feedbackPrompt.type || 'bug',
+          summary: res.feedbackPrompt.summary || feedbackSummaryText(res.feedbackPrompt.content || clean, 48),
+          status: 'pending',
+          feedbackId: '',
+        };
+      }
       if (input && input.value.trim() === clean) input.value = '';
       return refreshState();
     }).catch(function (err) {
@@ -1996,6 +2295,23 @@
         return;
       }
 
+      // 聊天消息旁的反馈确认条：只有用户点「反馈给开发者」才提交
+      var feedbackSubmitBtn = target.closest('[data-feedback-submit]');
+      if (feedbackSubmitBtn) {
+        submitPendingFeedback();
+        return;
+      }
+      var feedbackDismissBtn = target.closest('[data-feedback-dismiss]');
+      if (feedbackDismissBtn) {
+        dismissPendingFeedback();
+        return;
+      }
+      var feedbackDeleteBtn = target.closest('[data-delete-feedback]');
+      if (feedbackDeleteBtn) {
+        deleteFeedbackItem(feedbackDeleteBtn.getAttribute('data-delete-feedback'));
+        return;
+      }
+
       // 新用户配置流程
       var obAvatar = target.closest('#obAvatars .ob-avatar');
       if (obAvatar && onboarding) {
@@ -2263,6 +2579,31 @@
         renderRoomEditAdmission();
       });
     }
+
+    var openFeedbackBtn = $('#openFeedbackBtn');
+    if (openFeedbackBtn) openFeedbackBtn.addEventListener('click', openFeedbackSheet);
+    var closeFeedbackBtn = $('#closeFeedbackBtn');
+    if (closeFeedbackBtn) closeFeedbackBtn.addEventListener('click', closeFeedbackSheet);
+    var feedbackMask = $('#feedbackMask');
+    if (feedbackMask) {
+      feedbackMask.addEventListener('click', function (e) {
+        if (e.target === feedbackMask) closeFeedbackSheet();
+      });
+    }
+    var feedbackForm = $('#feedbackForm');
+    if (feedbackForm) {
+      feedbackForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        submitFeedbackForm();
+      });
+    }
+    var feedbackContent = $('#feedbackContent');
+    if (feedbackContent) feedbackContent.addEventListener('input', updateFeedbackCount);
+    var feedbackType = $('#feedbackType');
+    if (feedbackType) feedbackType.addEventListener('change', function () {
+      var errorEl = $('#feedbackError');
+      if (errorEl) errorEl.textContent = '';
+    });
 
     var pauseBtn = $('#watchPauseBtn');
     if (pauseBtn) pauseBtn.addEventListener('click', handlePauseToggle);

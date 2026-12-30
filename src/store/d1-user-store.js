@@ -287,6 +287,98 @@ export class D1UserStore {
     return row;
   }
 
+  /* ================= 意见反馈（Cloudflare D1 feedback 表） ================= */
+
+  async countFeedbackForDay(userId, day) {
+    if (!userId || !day) return 0;
+    const row = await this.db
+      .prepare('SELECT COUNT(*) AS count FROM feedback WHERE user_id = ? AND day = ?')
+      .bind(userId, day)
+      .first();
+    return Number(row && row.count) || 0;
+  }
+
+  async insertFeedback(row) {
+    await this.db
+      .prepare(
+        'INSERT INTO feedback (id, user_id, content, type, status, page, app_version, platform, day, created_at, updated_at) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .bind(
+        row.id,
+        row.userId,
+        row.content,
+        row.type || 'bug',
+        row.status || 'pending',
+        row.page || '',
+        row.appVersion || '',
+        row.platform || '',
+        row.day || '',
+        row.createdAt,
+        row.updatedAt || row.createdAt,
+      )
+      .run();
+    return { ...row };
+  }
+
+  /** 原子写入并强制单用户每日上限，超出时返回 null（Worker 转成 429）。 */
+  async createFeedbackWithDailyLimit(row, dailyLimit = 10) {
+    const limitSafe = Math.max(1, Math.floor(Number(dailyLimit) || 10));
+    const res = await this.db
+      .prepare(
+        'INSERT INTO feedback (id, user_id, content, type, status, page, app_version, platform, day, created_at, updated_at) ' +
+          'SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? ' +
+          'WHERE (SELECT COUNT(*) FROM feedback WHERE user_id = ? AND day = ?) < ?',
+      )
+      .bind(
+        row.id,
+        row.userId,
+        row.content,
+        row.type || 'bug',
+        row.status || 'pending',
+        row.page || '',
+        row.appVersion || '',
+        row.platform || '',
+        row.day || '',
+        row.createdAt,
+        row.updatedAt || row.createdAt,
+        row.userId,
+        row.day || '',
+        limitSafe,
+      )
+      .run();
+    const changed = Number(res && res.meta && res.meta.changes);
+    if (!changed) return null;
+    return { ...row };
+  }
+
+  async listFeedback(userId, limit = 20) {
+    const max = Math.max(1, Math.min(50, Number(limit) || 20));
+    const res = await this.db
+      .prepare(
+        'SELECT id, user_id AS userId, content, type, status, page, app_version AS appVersion, platform, day, ' +
+          'created_at AS createdAt, updated_at AS updatedAt ' +
+          'FROM feedback WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?',
+      )
+      .bind(userId, max)
+      .all();
+    return (res && res.results) || [];
+  }
+
+  /** 删除自己的反馈：不存在或不属于当前用户返回 null。 */
+  async deleteFeedback(id, userId) {
+    const row = await this.db
+      .prepare(
+        'SELECT id, user_id AS userId, content, type, status, page, app_version AS appVersion, platform, day, ' +
+          'created_at AS createdAt, updated_at AS updatedAt FROM feedback WHERE id = ? AND user_id = ?',
+      )
+      .bind(id, userId)
+      .first();
+    if (!row || row.userId !== userId) return null;
+    await this.db.prepare('DELETE FROM feedback WHERE id = ? AND user_id = ?').bind(id, userId).run();
+    return row;
+  }
+
   /** 短窗口频率限制（D1 rate_limits 表）；与 consumeQuota 的每日额度相互独立、叠加生效。 */
   async consumeRateLimit(key, limit, windowMs) {
     const now = Date.now();
