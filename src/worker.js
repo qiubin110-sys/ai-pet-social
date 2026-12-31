@@ -35,6 +35,15 @@ import {
 import { httpError, publicErrorMessage, statusForError } from './core/errors.js';
 import { LIMITS, countChars, requireText } from './core/moderation.js';
 import {
+  classifyRegistrationInvite,
+  ensureInviteForUser,
+  inviteCodeProblem,
+  inviteMaxUses,
+  publicInviteInfo,
+  resolvePublicBaseUrl,
+} from './core/invite.js';
+import { resolveDailyQuota } from './core/quota.js';
+import {
   createRateLimiter,
   enforceRateLimits,
   hashIdentifier,
@@ -381,11 +390,16 @@ export default {
         const username = validateUsername(body.username);
         const password = validatePassword(body.password);
         const expectedInvite = String(env.INVITE_CODE || '').trim();
-        if (expectedInvite) {
-          const providedInvite = typeof body.inviteCode === 'string' ? body.inviteCode.trim() : '';
-          if (!safeEqualString(providedInvite, expectedInvite)) {
-            return jsonResponse({ error: '邀请码不正确' }, 403);
-          }
+        const providedInvite = typeof body.inviteCode === 'string' ? body.inviteCode.trim() : '';
+        const inviteChoice = classifyRegistrationInvite({ provided: providedInvite, master: expectedInvite });
+        if (inviteChoice.kind === 'missing' || inviteChoice.kind === 'invalid') {
+          return jsonResponse({ error: '邀请码不正确' }, 403);
+        }
+        let personalInvite = null;
+        if (inviteChoice.kind === 'personal') {
+          const row = await userStore.findInviteCodeByCode(inviteChoice.code);
+          if (inviteCodeProblem(row, Date.now())) return jsonResponse({ error: '邀请码不正确' }, 403);
+          personalInvite = row;
         }
         if (await userStore.findUserByUsername(username)) {
           const err = new Error('这个用户名已经被注册了');
@@ -393,7 +407,31 @@ export default {
           throw err;
         }
         const passwordHash = await hashPassword(password);
-        const user = await userStore.createUser({ username, passwordHash });
+        let user;
+        if (personalInvite) {
+          const lockKey = 'invite:' + inviteChoice.code;
+          if (!(await userStore.acquireLock(lockKey, 60000))) {
+            return jsonResponse({ error: '邀请码正在校验，请稍后再试' }, 409);
+          }
+          try {
+            const row = await userStore.findInviteCodeByCode(inviteChoice.code);
+            if (inviteCodeProblem(row, Date.now())) return jsonResponse({ error: '邀请码不正确' }, 403);
+            if (await userStore.findUserByUsername(username)) {
+              const err = new Error('这个用户名已经被注册了');
+              err.code = 'USERNAME_TAKEN';
+              throw err;
+            }
+            user = await userStore.createUser({
+              username,
+              passwordHash,
+              invite: { code: row.code, inviterUserId: row.ownerUserId },
+            });
+          } finally {
+            await userStore.releaseLock(lockKey).catch(() => {});
+          }
+        } else {
+          user = await userStore.createUser({ username, passwordHash });
+        }
         const token = await startSession(user);
         const { app } = createRuntimeApp(env, null);
         const state = await stateWithVisits(app.snapshot(), userStore, user.id);
@@ -473,6 +511,18 @@ export default {
           activeChatting: snapshot.activeChatting,
           activeRoomId: snapshot.activeRoomId,
         });
+      }
+
+      if (pathname === '/api/invite/me' && method === 'GET') {
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        const row = await ensureInviteForUser({
+          userStore,
+          userId,
+          maxUses: inviteMaxUses(env),
+          now: Date.now(),
+        });
+        const baseUrl = resolvePublicBaseUrl(env, url.origin);
+        return jsonResponse({ ok: true, invite: publicInviteInfo(row, { baseUrl, now: Date.now() }) });
       }
 
       if (pathname === '/api/state' && method === 'GET') {
@@ -622,8 +672,8 @@ export default {
           return jsonResponse({ error: '房间正在聊天中，等它们聊完再和宠物说话吧' }, 409);
         }
         try {
-          const chatLimit = Number(env.CHAT_DAILY_LIMIT || 80);
-          if (!(await userStore.consumeQuota(userId, 'chatCount', chatLimit))) {
+          const quota = resolveDailyQuota(env);
+          if (!(await userStore.consumeQuota(userId, 'chatCount', quota.chatCount))) {
             return jsonResponse({ error: '今天的聊天额度用完了，明天再来吧' }, 429);
           }
           const ua = String(request.headers.get('user-agent') || '');
@@ -769,8 +819,8 @@ export default {
           }
           // 前置校验都通过之后才扣限流次数：404/409/400 等失败请求不消耗串门次数
           await limit([['visitUser', userId], ['visitIp', await getIpHash()]]);
-          const roomLimit = Number(env.ROOM_DAILY_LIMIT || 12);
-          if (!(await userStore.consumeQuota(userId, 'roomTurns', roomLimit))) {
+          const quota = resolveDailyQuota(env);
+          if (!(await userStore.consumeQuota(userId, 'roomTurns', quota.roomTurns))) {
             return jsonResponse({ error: '今天的串门额度用完了，明天再来吧' }, 429);
           }
           await userStore.clearControl(userId);

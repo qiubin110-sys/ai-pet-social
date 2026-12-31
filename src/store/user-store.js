@@ -13,14 +13,18 @@ export class JsonUserStore {
   constructor({ dataDir }) {
     this.dataDir = dataDir;
     this.authFile = path.join(dataDir, 'auth.json');
+    this.invitesFile = path.join(dataDir, 'invites.json');
     this.visitsFile = path.join(dataDir, 'visits.json');
     this.feedbackFile = path.join(dataDir, 'feedback.json');
     this.usersDir = path.join(dataDir, 'users');
     this.legacyStateFile = path.join(dataDir, 'state.json');
     this.auth = { version: 1, users: [], sessions: [], legacyClaimedBy: null };
+    this.inviteCodes = [];
+    this.inviteBindings = [];
     this.visits = [];
     this.feedback = [];
     this.loadAuth();
+    this.loadInvites();
     this.loadVisits();
     this.loadFeedback();
   }
@@ -135,6 +139,65 @@ export class JsonUserStore {
     fs.renameSync(tmp, this.authFile);
   }
 
+  loadInvites() {
+    try {
+      if (!fs.existsSync(this.invitesFile)) return;
+      const parsed = JSON.parse(fs.readFileSync(this.invitesFile, 'utf8'));
+      this.inviteCodes = Array.isArray(parsed && parsed.codes) ? parsed.codes : [];
+      this.inviteBindings = Array.isArray(parsed && parsed.bindings) ? parsed.bindings : [];
+    } catch {
+      this.inviteCodes = [];
+      this.inviteBindings = [];
+    }
+  }
+
+  saveInvites() {
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    const tmp = `${this.invitesFile}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, codes: this.inviteCodes, bindings: this.inviteBindings }, null, 2), 'utf8');
+    fs.renameSync(tmp, this.invitesFile);
+  }
+
+  async findInviteCodeByCode(code) {
+    const row = this.inviteCodes.find((item) => item && item.code === code);
+    return row ? { ...row } : null;
+  }
+
+  async findInviteCodeByOwner(ownerUserId) {
+    const row = this.inviteCodes.find((item) => item && item.ownerUserId === ownerUserId);
+    return row ? { ...row } : null;
+  }
+
+  async createInviteCode({ code, ownerUserId, maxUses, createdAt }) {
+    if (this.inviteCodes.some((item) => item && item.code === code)) {
+      const err = new Error('邀请码已存在');
+      err.code = 'INVITE_CODE_TAKEN';
+      throw err;
+    }
+    if (this.inviteCodes.some((item) => item && item.ownerUserId === ownerUserId)) {
+      const err = new Error('该用户已有邀请码');
+      err.code = 'INVITE_OWNER_TAKEN';
+      throw err;
+    }
+    const row = {
+      code,
+      ownerUserId,
+      maxUses,
+      usedCount: 0,
+      active: true,
+      expiresAt: null,
+      createdAt,
+    };
+    this.inviteCodes.push(row);
+    this.saveInvites();
+    return { ...row };
+  }
+
+  async getInviteBinding(inviteeUserId) {
+    const row = this.inviteBindings.find((item) => item && item.inviteeUserId === inviteeUserId);
+    return row ? { ...row } : null;
+  }
+
   stateFileFor(userId) {
     return path.join(this.usersDir, `${userId}.json`);
   }
@@ -147,11 +210,29 @@ export class JsonUserStore {
     return this.auth.users.find((u) => u.id === id) || null;
   }
 
-  async createUser({ username, passwordHash }) {
+  async createUser({ username, passwordHash, invite = null }) {
     if (this.auth.users.some((u) => u.username === username)) {
       const err = new Error('这个用户名已经被注册了');
       err.code = 'USERNAME_TAKEN';
       throw err;
+    }
+    let inviteRow = null;
+    if (invite && invite.code) {
+      inviteRow = this.inviteCodes.find((item) => item && item.code === invite.code) || null;
+      const active = !inviteRow || inviteRow.active === undefined ? true : Boolean(inviteRow.active);
+      const expired = inviteRow && inviteRow.expiresAt && Date.parse(inviteRow.expiresAt) <= Date.now();
+      if (!inviteRow || !active || expired || Number(inviteRow.usedCount || 0) >= Number(inviteRow.maxUses || 0)) {
+        const err = new Error('邀请码不正确');
+        err.status = 403;
+        err.code = 'INVITE_INVALID';
+        throw err;
+      }
+      if (inviteRow.ownerUserId !== invite.inviterUserId) {
+        const err = new Error('邀请码不正确');
+        err.status = 403;
+        err.code = 'INVITE_INVALID';
+        throw err;
+      }
     }
     const now = new Date().toISOString();
     const user = {
@@ -162,6 +243,16 @@ export class JsonUserStore {
       lastLoginAt: now,
     };
     this.auth.users.push(user);
+    if (inviteRow) {
+      inviteRow.usedCount = Number(inviteRow.usedCount || 0) + 1;
+      this.inviteBindings.push({
+        inviteeUserId: user.id,
+        inviterUserId: invite.inviterUserId,
+        inviteCode: inviteRow.code,
+        boundAt: now,
+      });
+      this.saveInvites();
+    }
     this.saveAuth();
     return user;
   }

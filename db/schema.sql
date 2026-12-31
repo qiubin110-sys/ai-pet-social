@@ -41,14 +41,31 @@ CREATE TABLE IF NOT EXISTS usage_daily (
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
--- 公测邀请码（也可以先用 Worker Secret 的单个邀请码；表结构给以后发码用）
+-- 内测邀请码：个人专属码绑定 owner_user_id；环境变量 INVITE_CODE 继续作为总码兜底
 CREATE TABLE IF NOT EXISTS invite_codes (
   code TEXT PRIMARY KEY,
+  owner_user_id TEXT,
   max_uses INTEGER NOT NULL DEFAULT 1,
   used_count INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1,
   expires_at TEXT,
   created_at TEXT NOT NULL
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_invite_codes_owner
+  ON invite_codes(owner_user_id) WHERE owner_user_id IS NOT NULL;
+
+-- 邀请绑定关系：记录谁邀请了谁，后续按邀请关系调整额度/规则直接从这张表读取
+CREATE TABLE IF NOT EXISTS invite_bindings (
+  invitee_user_id TEXT PRIMARY KEY,
+  inviter_user_id TEXT NOT NULL,
+  invite_code TEXT NOT NULL,
+  bound_at TEXT NOT NULL,
+  FOREIGN KEY (invitee_user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (inviter_user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_invite_bindings_inviter ON invite_bindings(inviter_user_id);
 
 -- 按用户 / 按 IP 的短窗口频率限制（key 已做哈希处理，reset_at 为毫秒时间戳）
 CREATE TABLE IF NOT EXISTS rate_limits (

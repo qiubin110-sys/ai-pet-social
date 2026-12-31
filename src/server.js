@@ -40,6 +40,14 @@ import {
 import { httpError, publicErrorMessage, statusForError } from './core/errors.js';
 import { LIMITS, countChars, requireText } from './core/moderation.js';
 import {
+  classifyRegistrationInvite,
+  ensureInviteForUser,
+  inviteCodeProblem,
+  inviteMaxUses,
+  publicInviteInfo,
+  resolvePublicBaseUrl,
+} from './core/invite.js';
+import {
   createMemoryRateLimitStore,
   createRateLimiter,
   enforceRateLimits,
@@ -389,11 +397,18 @@ export function createServer({
         const username = validateUsername(body.username);
         const password = validatePassword(body.password);
         const expectedInvite = String(inviteCode || '').trim();
-        if (expectedInvite) {
-          const providedInvite = typeof body.inviteCode === 'string' ? body.inviteCode.trim() : '';
-          if (!safeEqualString(providedInvite, expectedInvite)) {
+        const providedInvite = typeof body.inviteCode === 'string' ? body.inviteCode.trim() : '';
+        const inviteChoice = classifyRegistrationInvite({ provided: providedInvite, master: expectedInvite });
+        if (inviteChoice.kind === 'missing' || inviteChoice.kind === 'invalid') {
+          return json(res, 403, { error: '邀请码不正确' });
+        }
+        let personalInvite = null;
+        if (inviteChoice.kind === 'personal') {
+          const row = await userStore.findInviteCodeByCode(inviteChoice.code);
+          if (inviteCodeProblem(row, nowMs())) {
             return json(res, 403, { error: '邀请码不正确' });
           }
+          personalInvite = row;
         }
         if (await userStore.findUserByUsername(username)) {
           const err = new Error('这个用户名已经被注册了');
@@ -401,7 +416,25 @@ export function createServer({
           throw err;
         }
         const passwordHash = await hashPassword(password);
-        const user = await userStore.createUser({ username, passwordHash });
+        let user;
+        if (personalInvite) {
+          user = await withUserLock('invite:' + inviteChoice.code, async () => {
+            const row = await userStore.findInviteCodeByCode(inviteChoice.code);
+            if (inviteCodeProblem(row, nowMs())) throw httpError(403, '邀请码不正确');
+            if (await userStore.findUserByUsername(username)) {
+              const err = new Error('这个用户名已经被注册了');
+              err.code = 'USERNAME_TAKEN';
+              throw err;
+            }
+            return userStore.createUser({
+              username,
+              passwordHash,
+              invite: { code: row.code, inviterUserId: row.ownerUserId },
+            });
+          });
+        } else {
+          user = await userStore.createUser({ username, passwordHash });
+        }
         await userStore.claimLegacyState(user.id);
         await startSession(req, res, user);
         const app = await getUserApp(user.id);
@@ -473,6 +506,18 @@ export function createServer({
             if (!set.size) sseClients.delete(auth.user.id);
           });
           return;
+        }
+
+        if (pathname === '/api/invite/me' && req.method === 'GET') {
+          await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
+          const row = await ensureInviteForUser({
+            userStore,
+            userId: auth.user.id,
+            maxUses: inviteMaxUses(env),
+            now: nowMs(),
+          });
+          const baseUrl = resolvePublicBaseUrl(env, url.origin);
+          return json(res, 200, { ok: true, invite: publicInviteInfo(row, { baseUrl, now: nowMs() }) });
         }
 
         if (pathname === '/api/state' && req.method === 'GET') {

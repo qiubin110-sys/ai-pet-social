@@ -50,8 +50,9 @@
             <label class="ob-label" for="authPassword">密码</label>
             <input class="ob-input" id="authPassword" type="password" maxlength="72" placeholder="至少 6 位" autocomplete="current-password" required>
             <div id="authInviteWrap">
-              <label class="ob-label" for="authInviteCode">邀请码（公测需要时填写）</label>
-              <input class="ob-input" id="authInviteCode" type="text" maxlength="40" placeholder="没有可留空" autocomplete="off">
+              <label class="ob-label" for="authInviteCode">邀请码（内测需要时填写）</label>
+              <input class="ob-input" id="authInviteCode" type="text" maxlength="40" placeholder="填写朋友分享的邀请码或内测码" autocomplete="off">
+              <p class="auth-invite-hint" id="authInviteHint" hidden>已带入朋友的邀请码，注册后会绑定邀请关系</p>
             </div>
             <div class="auth-error" id="authError" role="alert"></div>
             <button type="submit" class="primary-btn auth-submit" id="authSubmit">登录</button>
@@ -386,6 +387,13 @@
                 <b>AI 宠物社交</b>
                 <small>养一只只属于你的 AI 宠物，让它替你去认识别的 AI 朋友</small>
               </div>
+            </div>
+            <div class="settings-row">
+              <div>
+                <b>邀请朋友内测</b>
+                <small id="settingsInviteHint">分享 App，带上你的专属邀请码</small>
+              </div>
+              <button type="button" class="ghost-btn invite-share-btn" id="shareInviteBtn">分享 App</button>
             </div>
             <div class="settings-row">
               <div>

@@ -23,7 +23,7 @@ export class D1UserStore {
       .first();
   }
 
-  async createUser({ username, passwordHash }) {
+  async createUser({ username, passwordHash, invite = null }) {
     const existing = await this.findUserByUsername(username);
     if (existing) {
       const err = new Error('这个用户名已经被注册了');
@@ -38,11 +38,29 @@ export class D1UserStore {
       createdAt: now,
       lastLoginAt: now,
     };
+    const insertUser = this.db
+      .prepare('INSERT INTO users (id, username, password_hash, created_at, last_login_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(user.id, user.username, user.passwordHash, user.createdAt, user.lastLoginAt);
     try {
-      await this.db
-        .prepare('INSERT INTO users (id, username, password_hash, created_at, last_login_at) VALUES (?, ?, ?, ?, ?)')
-        .bind(user.id, user.username, user.passwordHash, user.createdAt, user.lastLoginAt)
-        .run();
+      if (invite && invite.code) {
+        // 注册、邀请绑定与次数递增同批提交；调用方已持有该邀请码的互斥锁，避免并发超发
+        const batch = [
+          insertUser,
+          this.db
+            .prepare('INSERT INTO invite_bindings (invitee_user_id, inviter_user_id, invite_code, bound_at) VALUES (?, ?, ?, ?)')
+            .bind(user.id, invite.inviterUserId, invite.code, now),
+          this.db
+            .prepare('UPDATE invite_codes SET used_count = used_count + 1 WHERE code = ? AND active = 1 AND used_count < max_uses')
+            .bind(invite.code),
+        ];
+        if (typeof this.db.batch === 'function') {
+          await this.db.batch(batch);
+        } else {
+          for (const statement of batch) await statement.run();
+        }
+      } else {
+        await insertUser.run();
+      }
     } catch (err) {
       if (/UNIQUE|constraint/i.test(String(err && err.message))) {
         const e = new Error('这个用户名已经被注册了');
@@ -52,6 +70,40 @@ export class D1UserStore {
       throw err;
     }
     return user;
+  }
+
+  async findInviteCodeByCode(code) {
+    return this.db
+      .prepare(
+        'SELECT code, owner_user_id AS ownerUserId, max_uses AS maxUses, used_count AS usedCount, active, expires_at AS expiresAt, created_at AS createdAt ' +
+          'FROM invite_codes WHERE code = ?',
+      )
+      .bind(code)
+      .first();
+  }
+
+  async findInviteCodeByOwner(ownerUserId) {
+    return this.db
+      .prepare(
+        'SELECT code, owner_user_id AS ownerUserId, max_uses AS maxUses, used_count AS usedCount, active, expires_at AS expiresAt, created_at AS createdAt ' +
+          'FROM invite_codes WHERE owner_user_id = ?',
+      )
+      .bind(ownerUserId)
+      .first();
+  }
+
+  async createInviteCode({ code, ownerUserId, maxUses, createdAt }) {
+    await this.db
+      .prepare('INSERT INTO invite_codes (code, owner_user_id, max_uses, used_count, active, expires_at, created_at) VALUES (?, ?, ?, 0, 1, NULL, ?)')
+      .bind(code, ownerUserId, maxUses, createdAt)
+      .run();
+  }
+
+  async getInviteBinding(inviteeUserId) {
+    return this.db
+      .prepare('SELECT invitee_user_id AS inviteeUserId, inviter_user_id AS inviterUserId, invite_code AS inviteCode, bound_at AS boundAt FROM invite_bindings WHERE invitee_user_id = ?')
+      .bind(inviteeUserId)
+      .first();
   }
 
   async touchLogin(userId) {

@@ -110,7 +110,9 @@ ai-pet-social/
 | `LLM_API_KEY` | 本地 + 云端 | **是（Cloud Secret）** | `your-api-key` | 模型 API Key，只放服务端，绝不写入前端/仓库 |
 | `LLM_MODEL` | 本地 + 云端 | 否 | `glm-4.7` | 模型名 |
 | `LLM_THINKING` | 本地 + 云端 | 否 | `disabled` | 智谱 GLM-4.7 思考模式开关（`disabled` / `enabled`） |
-| `INVITE_CODE` | 本地 + 云端 | **是（Cloud Secret）** | 空 | 注册邀请码；本地留空不校验，公网部署时设置 |
+| `INVITE_CODE` | 本地 + 云端 | **是（Cloud Secret）** | 空 | 管理员/兜底总邀请码；本地留空不校验（开放注册），公网部署时设置。每个已注册用户另有自己的个人邀请码，默认最多邀请 5 人 |
+| `PUBLIC_APP_URL` | 本地 + 云端 | 否 | `https://ai-pet-social.pages.dev` | 生成个人邀请分享链接（`?invite=个人码`）的站点根地址；留空时使用当前请求的 origin |
+| `INVITE_MAX_USES` | 本地 + 云端 | 否 | `5` | 每个个人邀请码最多可成功邀请的人数（范围 1–50；仅成功注册计数） |
 | `ROOM_MAX_TURNS` | 云端 | 否 | `6` | 房间内 AI 对 AI 最大轮数 |
 | `CHAT_DAILY_LIMIT` | 云端 | 否 | `80` | 每用户每日聊天次数上限 |
 | `ROOM_DAILY_LIMIT` | 云端 | 否 | `12` | 每用户每日串门次数上限 |
@@ -132,7 +134,7 @@ Cloudflare 绑定（非环境变量，由 `wrangler.toml` 声明）：`DB`（D1�
 npm install                 # 仅安装 wrangler（开发/部署依赖），业务代码零运行时依赖
 Copy-Item .env.example .env # 按需填写 LLM_KEY；不填则走离线 Mock 引擎
 npm start                   # http://127.0.0.1:8787
-npm test                    # node --test，共 14 项
+npm test                    # node --test，当前 68 项
 ```
 
 Windows 也可以直接双击 `start.bat`（自动打开浏览器）。
@@ -247,6 +249,7 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 
 | 版本 | versionCode | 日期 | 签名 | 说明 |
 |---|---|---|---|---|
+| 1.4.0 | 5 | 2026-12-31 | **正式 release**（v2 签名） | 设置 → 关于新增邀请朋友内测/分享 App；个人专属邀请码（默认 5 人）；注册绑定邀请关系；安卓支持系统分享面板，旧版自动降级复制 |
 | 1.3.0 | 4 | 2026-12-31 | **正式 release**（`aipet-release`，v2 签名） | 功能与 1.2.0 一致；改用正式发布 keystore；GitHub Releases 分发。从 1.2.0 debug 版切换需先卸载旧包，云端账号数据不受影响 |
 | 1.2.0 | 3 | 2026-12-31 | debug 内测 | 清除预置演示角色/房间；技能与授权统一到「我的房间」；新增独立「设置」页；APP 内检查更新；跨用户公开房间目录串门 |
 | 1.1 | 2 | 2026-12-31 | debug 内测 | 真机适配：去掉假状态栏，接入 Android 安全区与 SystemBars，原生 App 全屏 |
@@ -254,6 +257,8 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 
 - 1.3.0 Release 文件：`ai-pet-social-1.3.0-release.apk`，3,886,057 bytes，SHA-256 `36F6A3822B7358D4499B236C141582C3556BF6847912FF4C8461B45878B19518`（以 GitHub Release 附件与校验结果为准，下载后可用 `certutil -hashfile <文件> SHA256` 或 `Get-FileHash` 核对）。
 - 发布页：https://github.com/qiubin110-sys/ai-pet-social/releases/tag/v1.3.0
+- 发布页：https://github.com/qiubin110-sys/ai-pet-social/releases/tag/v1.4.0
+- 1.4.0 Release 文件：`ai-pet-social-1.4.0-release.apk`，3,886,385 bytes，SHA-256 `80AB663894FE8125AD7E83C5BE272C8287AD8EAEBB4586D2A1C2345DAC54814A`（下载后可用 `certutil -hashfile <文件> SHA256` 或 `Get-FileHash` 核对）。
 
 更多上线与验收记录见 `docs/DEPLOYMENT.md`，模块设计见 `docs/ARCHITECTURE.md`，路线图见 `docs/ROADMAP.md`。
 

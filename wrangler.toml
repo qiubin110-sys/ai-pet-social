@@ -15,6 +15,8 @@ LLM_THINKING = "disabled"
 ROOM_MAX_TURNS = "6"
 CHAT_DAILY_LIMIT = "80"
 ROOM_DAILY_LIMIT = "12"
+PUBLIC_APP_URL = "https://ai-pet-social.pages.dev"
+INVITE_MAX_USES = "5"
 
 [[d1_databases]]
 binding = "DB"

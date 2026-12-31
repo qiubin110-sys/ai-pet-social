@@ -18,6 +18,10 @@
   var sending = false;
   var visiting = false;
   var inviteRequired = true;
+  var pendingInviteCode = '';
+  var inviteInfo = null;
+  var inviteInfoLoading = null;
+  var inviteInfoLoadFailed = false;
   var watchRoomMeta = null;
   var dailyTriggered = false;
   var dailyBusy = false;
@@ -162,9 +166,42 @@
 
   /* ================= 账号：登录 / 注册 ================= */
 
+  function applyPendingInviteToForm() {
+    var input = $('#authInviteCode');
+    if (input && pendingInviteCode && authMode === 'register' && !input.value.trim()) {
+      input.value = pendingInviteCode;
+    }
+    var hint = $('#authInviteHint');
+    if (hint) hint.hidden = !(pendingInviteCode && authMode === 'register');
+  }
+
   function applyInviteVisibility() {
     var wrap = $('#authInviteWrap');
     if (wrap) wrap.hidden = !(inviteRequired && authMode === 'register');
+    applyPendingInviteToForm();
+  }
+
+  function captureInviteFromUrl() {
+    var raw = '';
+    try {
+      if (window.URLSearchParams) {
+        raw = new URLSearchParams(window.location.search || '').get('invite') || '';
+      } else {
+        var m = String(window.location.search || '').match(/[?&]invite=([^&]*)/);
+        raw = m ? decodeURIComponent(m[1].replace(/\+/g, ' ')) : '';
+      }
+    } catch (e) { raw = ''; }
+    pendingInviteCode = String(raw || '').trim().toUpperCase().replace(/[\s-]+/g, '').slice(0, 40);
+  }
+
+  function clearInviteFromUrl() {
+    try {
+      if (!window.history || typeof window.history.replaceState !== 'function' || !window.URL) return;
+      var u = new URL(window.location.href);
+      if (!u.searchParams || !u.searchParams.has('invite')) return;
+      u.searchParams.delete('invite');
+      window.history.replaceState(null, '', u.pathname + (u.search || '') + (u.hash || ''));
+    } catch (e) {}
   }
 
   function setAuthMode(mode) {
@@ -229,11 +266,15 @@
     feedbackSubmitting = false;
     feedbackDeleting = {};
     skillActionBusy = {};
+    inviteInfo = null;
+    inviteInfoLoading = null;
+    inviteInfoLoadFailed = false;
     var feedbackMask = $('#feedbackMask');
     if (feedbackMask) {
       feedbackMask.classList.remove('open');
       feedbackMask.setAttribute('aria-hidden', 'true');
     }
+    if ((!mode || mode === 'login') && pendingInviteCode && !currentUser) mode = 'register';
     setAuthMode(mode || 'login');
     setConn(false, '请先登录');
   }
@@ -283,6 +324,11 @@
 
   function enterSession(user, initialState) {
     currentUser = user || null;
+    pendingInviteCode = '';
+    clearInviteFromUrl();
+    inviteInfo = null;
+    inviteInfoLoading = null;
+    inviteInfoLoadFailed = false;
     // 这里不再提前 hideAuth：没有 state 时页面保持 booting，直到 /api/state 渲染完成
     autoUpdateChecked = false;
     dailyTriggered = false;
@@ -363,6 +409,8 @@
   function logout() {
     api('/api/auth/logout', { method: 'POST', body: {} }).catch(function () {}).finally(function () {
       currentUser = null;
+      pendingInviteCode = '';
+      clearInviteFromUrl();
       showAuth('login');
       showToast('已退出登录');
     });
@@ -2088,6 +2136,16 @@
     return null;
   }
 
+  function getAppSharePlugin() {
+    var cap = window.Capacitor;
+    if (!cap) return null;
+    if (cap.Plugins && cap.Plugins.AppShare) return cap.Plugins.AppShare;
+    try {
+      if (typeof cap.registerPlugin === 'function') return cap.registerPlugin('AppShare');
+    } catch (e) {}
+    return null;
+  }
+
   function detectAppInfo() {
     appInfo.native = isNativeApp();
     var plug = getAppUpdaterPlugin();
@@ -2151,6 +2209,146 @@
     }
   }
 
+  function loadInviteInfo(force) {
+    if (!currentUser || !state || !state.onboarded) return Promise.resolve(null);
+    if (!force && inviteInfo) return Promise.resolve(inviteInfo);
+    if (!force && inviteInfoLoading) return inviteInfoLoading;
+    inviteInfoLoadFailed = false;
+    inviteInfoLoading = api('/api/invite/me').then(function (res) {
+      inviteInfo = (res && res.invite) || null;
+      inviteInfoLoading = null;
+      inviteInfoLoadFailed = false;
+      renderInviteRow();
+      return inviteInfo;
+    }).catch(function (err) {
+      inviteInfoLoading = null;
+      inviteInfoLoadFailed = true;
+      renderInviteRow();
+      throw err;
+    });
+    renderInviteRow();
+    return inviteInfoLoading;
+  }
+
+  function renderInviteRow() {
+    var hint = $('#settingsInviteHint');
+    var btn = $('#shareInviteBtn');
+    if (!hint || !btn) return;
+    if (!inviteInfo) {
+      hint.textContent = inviteInfoLoading
+        ? '正在获取你的专属邀请码…'
+        : (inviteInfoLoadFailed ? '点击分享时会重新获取你的专属邀请码' : '分享 App，带上你的专属邀请码');
+      btn.disabled = false;
+      btn.textContent = '分享 App';
+      return;
+    }
+    if (!inviteInfo.available) {
+      var used = Number(inviteInfo.usedCount) || 0;
+      var max = Number(inviteInfo.maxUses) || 0;
+      var exhausted = max > 0 && used >= max;
+      hint.textContent = exhausted
+        ? '你的邀请码：' + inviteInfo.code + ' · 本期邀请名额已用完（' + used + '/' + max + '）'
+        : '你的邀请码：' + inviteInfo.code + ' · 邀请码暂不可用';
+      btn.disabled = true;
+      btn.textContent = exhausted ? '名额已用完' : '暂不可用';
+      return;
+    }
+    hint.textContent = '你的邀请码：' + inviteInfo.code + ' · 还可邀请 ' + inviteInfo.remaining + ' 人';
+    btn.disabled = false;
+    btn.textContent = '分享 App';
+  }
+
+  function copyInviteTextFallback(text) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      ta.style.top = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return !!ok;
+    } catch (e) { return false; }
+  }
+
+  function copyInviteText(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text).then(function () { return true; }).catch(function () {
+        return copyInviteTextFallback(text);
+      });
+    }
+    return Promise.resolve(copyInviteTextFallback(text));
+  }
+
+  function copyInviteFallback(text) {
+    return copyInviteText(text).then(function (ok) {
+      if (ok) {
+        showToast('邀请链接和邀请码已复制，发给朋友吧');
+        return;
+      }
+      try { window.prompt('复制下面的邀请信息发给朋友：', text); } catch (e) {}
+    });
+  }
+
+  function fallbackWebShare(text, title) {
+    if (navigator.share && typeof navigator.share === 'function') {
+      try {
+        Promise.resolve(navigator.share({ title: title, text: text })).then(function () {}).catch(function (err) {
+          var name = err && err.name ? String(err.name) : '';
+          if (name === 'AbortError' || /cancel|取消/i.test(String(err && err.message ? err.message : ''))) return;
+          copyInviteFallback(text);
+        });
+        return;
+      } catch (e) {}
+    }
+    copyInviteFallback(text);
+  }
+
+  function performInviteShare(info) {
+    var title = '邀请你一起内测「AI 宠物社交」';
+    var text = info.shareText || ('邀请你一起内测「AI 宠物社交」：' + info.shareUrl + '\n邀请码：' + info.code);
+    var nativeShare = appInfo.native ? getAppSharePlugin() : null;
+    if (nativeShare && typeof nativeShare.share === 'function') {
+      try {
+        Promise.resolve(nativeShare.share({ title: title, text: text, dialogTitle: '分享给朋友' })).then(function (res) {
+          if (res && res.cancelled) return;
+        }).catch(function (err) {
+          var msg = String(err && err.message ? err.message : '');
+          if (/cancel|取消/i.test(msg)) return;
+          fallbackWebShare(text, title);
+        });
+        return;
+      } catch (e) {}
+    }
+    fallbackWebShare(text, title);
+  }
+
+  function shareInviteApp() {
+    if (!currentUser) return;
+    var btn = $('#shareInviteBtn');
+    if (btn && btn.disabled) return;
+    var ready = inviteInfo && inviteInfo.available ? Promise.resolve(inviteInfo) : loadInviteInfo(true);
+    ready.then(function (info) {
+      if (!info) {
+        showToast('还没有拿到邀请码，请稍后再试');
+        return;
+      }
+      if (!info.available) {
+        var used = Number(info.usedCount) || 0;
+        var max = Number(info.maxUses) || 0;
+        showToast(max > 0 && used >= max ? '本期邀请名额已用完' : '邀请码暂不可用');
+        return;
+      }
+      performInviteShare(info);
+    }).catch(function (err) {
+      showToast('获取邀请码失败：' + (err && err.message ? err.message : '请稍后再试'));
+    });
+  }
+
   function renderSettings() {
     if (!state || !state.owner) return;
     var o = state.owner;
@@ -2181,6 +2379,10 @@
       toggle.classList.toggle('on', on);
     }
     renderUpdateStatus();
+    renderInviteRow();
+    if (!inviteInfo && !inviteInfoLoading && !inviteInfoLoadFailed) {
+      loadInviteInfo(false).catch(function () {});
+    }
   }
 
   function savePetProfile() {
@@ -2450,6 +2652,8 @@
     if (checkUpdateBtn) checkUpdateBtn.addEventListener('click', function () { checkUpdate(true); });
     var installUpdateBtn = $('#installUpdateBtn');
     if (installUpdateBtn) installUpdateBtn.addEventListener('click', installUpdate);
+    var shareInviteBtn = $('#shareInviteBtn');
+    if (shareInviteBtn) shareInviteBtn.addEventListener('click', shareInviteApp);
     var resetDataBtn = $('#resetDataBtn');
     if (resetDataBtn) resetDataBtn.addEventListener('click', resetDemo);
 
@@ -2657,6 +2861,7 @@
   function init() {
     syncAppEnvClass();
     detectAppInfo();
+    captureInviteFromUrl();
     bindEvents();
     setConn(false, '连接中…');
     loadHealth();
