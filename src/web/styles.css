@@ -173,6 +173,25 @@ html.native-app .web-download-entry { display: none !important; }
   max-height: none;
 }
 
+/* 移动端键盘弹出：收起宠物区、状态卡与底栏，把聊天卡和输入框留在键盘上方 */
+html.keyboard-open .connbar { display: none !important; }
+html.keyboard-open .tabbar { display: none !important; }
+html.keyboard-open .view[data-view="home"].active {
+  padding-bottom: calc(10px + var(--safe-bottom));
+}
+html.keyboard-open .view[data-view="home"] .pet-stage,
+html.keyboard-open .view[data-view="home"] .status-card,
+html.keyboard-open .view[data-view="home"] .knock-banner {
+  display: none !important;
+}
+html.keyboard-open .view[data-view="home"] .page-head { margin-bottom: 6px; }
+html.keyboard-open .view[data-view="home"] .chat-card {
+  min-height: 0;
+  margin-top: 0;
+  padding-bottom: 10px;
+}
+html.keyboard-open .view[data-view="home"] .chat-list { min-height: 36px; }
+
 .page-head {
   display: flex;
   justify-content: space-between;

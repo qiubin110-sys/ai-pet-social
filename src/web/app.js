@@ -33,6 +33,10 @@
   var lastToast = { msg: '', at: 0 };
   var toastTimer = null;
   var chatScrollTimer = null;
+  var chatKeyboardOpen = false;
+  var lastViewportHeight = 0;
+  var fullViewportHeight = 0;
+  var chatKeyboardTimers = [];
   var settingsAvatar = null;
   var settingsNameSynced = null;
   var settingsNameUser = null;
@@ -150,8 +154,78 @@
     if (isNativeApp() || standalone) document.documentElement.classList.add('native-app');
   }
 
+  function isCompactKeyboardEnv() {
+    if (document.documentElement.classList.contains('native-app')) return true;
+    return !!(window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches);
+  }
+
+  function getViewportHeight() {
+    if (window.visualViewport && typeof window.visualViewport.height === 'number') {
+      return window.visualViewport.height;
+    }
+    return window.innerHeight || document.documentElement.clientHeight || 0;
+  }
+
+  function keepHomeChatVisible() {
+    if (!document.documentElement.classList.contains('keyboard-open')) return;
+    var homeView = $('.view[data-view="home"]');
+    if (homeView) homeView.scrollTop = homeView.scrollHeight;
+  }
+
+  function clearChatKeyboardTimers() {
+    while (chatKeyboardTimers.length) clearTimeout(chatKeyboardTimers.pop());
+  }
+
+  function setChatKeyboardOpen(open) {
+    var root = document.documentElement;
+    var next = !!open && isCompactKeyboardEnv() && currentView === 'home';
+    if (next === chatKeyboardOpen) {
+      if (next) keepHomeChatVisible();
+      return;
+    }
+    chatKeyboardOpen = next;
+    clearChatKeyboardTimers();
+    root.classList.toggle('keyboard-open', next);
+    if (!next) return;
+    var nowHeight = getViewportHeight();
+    if (!fullViewportHeight || nowHeight > fullViewportHeight) fullViewportHeight = nowHeight;
+    lastViewportHeight = nowHeight;
+    keepHomeChatVisible();
+    var list = $('#chatList');
+    if (list) list.scrollTop = list.scrollHeight;
+    // 等软键盘弹出动画结束后再校准一次，避免部分机型首帧可视高度不准
+    chatKeyboardTimers.push(setTimeout(keepHomeChatVisible, 100));
+    chatKeyboardTimers.push(setTimeout(keepHomeChatVisible, 280));
+  }
+
+  function handleViewportChange() {
+    var input = $('#chatInput');
+    var active = !!input && document.activeElement === input;
+    var h = getViewportHeight();
+    if (!chatKeyboardOpen) {
+      // 按返回键收起键盘后输入框可能仍有焦点；再次点输入框时用视口收缩判断键盘重新弹出
+      if (active && isCompactKeyboardEnv() && currentView === 'home' && fullViewportHeight > 0 && h < fullViewportHeight - 100) {
+        setChatKeyboardOpen(true);
+      } else if (!active && h > 0) {
+        fullViewportHeight = h;
+      }
+      return;
+    }
+    // 按返回键收起键盘后输入框可能仍有焦点：可视高度明显回升即视为键盘已关闭
+    if (!active || (lastViewportHeight > 0 && h > lastViewportHeight + 100)) {
+      setChatKeyboardOpen(false);
+      fullViewportHeight = Math.max(fullViewportHeight, h);
+      return;
+    }
+    lastViewportHeight = h;
+    keepHomeChatVisible();
+  }
+
   function setView(view) {
     currentView = view;
+    if (view !== 'home' && document.documentElement.classList.contains('keyboard-open')) {
+      setChatKeyboardOpen(false);
+    }
     $all('.view').forEach(function (v) {
       v.classList.toggle('active', v.getAttribute('data-view') === view);
     });
@@ -3567,6 +3641,30 @@
         submitChat(input ? input.value : '');
       });
     }
+
+    var chatInputEl = $('#chatInput');
+    if (chatInputEl) {
+      chatInputEl.addEventListener('focus', function () {
+        setChatKeyboardOpen(true);
+      });
+      chatInputEl.addEventListener('blur', function () {
+        var input = chatInputEl;
+        chatKeyboardTimers.push(setTimeout(function () {
+          if (document.activeElement !== input) setChatKeyboardOpen(false);
+        }, 60));
+      });
+      chatInputEl.addEventListener('input', function () {
+        if (chatKeyboardOpen) keepHomeChatVisible();
+      });
+    }
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', handleViewportChange);
+      window.visualViewport.addEventListener('scroll', function () {
+        if (chatKeyboardOpen) keepHomeChatVisible();
+      });
+    }
+    window.addEventListener('resize', handleViewportChange);
+    fullViewportHeight = getViewportHeight();
 
     var obNameInput = $('#obName');
     if (obNameInput) {
