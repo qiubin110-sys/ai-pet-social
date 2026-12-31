@@ -150,6 +150,37 @@ test('生产入口不静默回退演示模型；模型总结失败时只用真�
   assert.equal((worker.match(/createProvider\(env, \{ allowMock: false \}\)/g) || []).length, 2);
 });
 
+test('OpenAI 兼容适配层：LLM_REASONING_EFFORT 会透传为 reasoning_effort，且不会发送 thinking 字段', async () => {
+  const realFetch = globalThis.fetch;
+  let capturedUrl = '';
+  let capturedBody = null;
+  globalThis.fetch = async (url, init) => {
+    capturedUrl = String(url);
+    capturedBody = JSON.parse(init.body);
+    return new Response(JSON.stringify({ choices: [{ message: { content: '{"kind":"none"}' } }] }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+  try {
+    const provider = createProvider({
+      LLM_BASE_URL: 'https://api.example.com/api/v1',
+      LLM_API_KEY: 'test-key',
+      LLM_MODEL: 'qwen4-35b-a3b',
+      LLM_REASONING_EFFORT: 'none',
+      LLM_THINKING: 'disabled',
+    }, { allowMock: false });
+    const reply = await provider._complete([{ role: 'user', content: '你好' }], { maxTokens: 24 });
+    assert.equal(reply, '{"kind":"none"}');
+    assert.equal(capturedUrl, 'https://api.example.com/api/v1/chat/completions');
+    assert.equal(capturedBody.model, 'qwen4-35b-a3b');
+    assert.equal(capturedBody.reasoning_effort, 'none');
+    assert.equal('thinking' in capturedBody, false);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test('旧数据迁移：已下架技能的旧安装记录和旧授权申请在加载时被清理', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-pet-skills-'));
   try {

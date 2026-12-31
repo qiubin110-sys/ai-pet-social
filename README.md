@@ -39,7 +39,7 @@
 └───────────────┬───────────────────────────────┬────────────────┘
                 │                               │
         data/ 本地文件（不入库）        Cloudflare D1：ai-pet-social
-                                         + 智谱 GLM（OpenAI 兼容 API）
+                                         + Adaption（OpenAI 兼容 API · Qwen4 35B）
 ```
 
 **核心分层**
@@ -93,7 +93,7 @@ ai-pet-social/
 |---|---|---|---|
 | Cloudflare Pages | 托管 PWA 静态资源 + `_worker.js` 高级模式处理 `/api/*` | 云端部署必需 | 项目名 `ai-pet-social`，生产分支 `main`；`*.workers.dev` 在大陆网络存在 DNS 污染，故以 Pages 为公网入口 |
 | Cloudflare D1 | 账号、会话、每用户状态 JSON、每日额度、用户级互斥锁 | 云端部署必需 | 数据库名 `ai-pet-social`，绑定名 `DB`；`wrangler.toml` 里的 `database_id` 属于本项目实例，自建时请替换为自己的 D1 ID |
-| 大模型 API（OpenAI 兼容） | 宠物对话、房间 AI 对 AI、摘要 | 生产必需（本地可省略） | 当前线上为智谱 GLM Coding Plan `glm-4.7`；Key 仅存 Cloudflare 服务端 Secret |
+| 大模型 API（OpenAI 兼容） | 宠物对话、房间 AI 对 AI、摘要 | 生产必需（本地可省略） | 当前线上为 Adaption 托管 `qwen4-35b-a3b`（`reasoning_effort=none`）；Key 仅存 Cloudflare 服务端 Secret |
 | GitHub Releases | 正式签名 APK 分发与版本归档 | 分发 APK 使用 | 仓库代码；APK 二进制不进 Git 历史 |
 | 本地文件 `data/` | 本地版状态持久化 | 本地运行 | 已忽略，不入库 |
 
@@ -107,10 +107,11 @@ ai-pet-social/
 
 | 变量名 | 作用域 | 是否密钥 | 默认值 / 示例 | 说明 |
 |---|---|---|---|---|
-| `LLM_BASE_URL` | 本地 + 云端 | 否 | `https://open.bigmodel.cn/api/coding/paas/v4` | OpenAI 兼容 API 根地址；本地留空时可用 `MockProvider` 开发测试，云端 Worker 缺少配置会明确报不可用，不回退演示引擎 |
+| `LLM_BASE_URL` | 本地 + 云端 | 否 | `https://api.prod.adaptionlabs.ai/api/v1` | OpenAI 兼容 API 根地址；本地留空时可用 `MockProvider` 开发测试，云端 Worker 缺少配置会明确报不可用，不回退演示引擎 |
 | `LLM_API_KEY` | 本地 + 云端 | **是（Cloud Secret）** | `your-api-key` | 模型 API Key，只放服务端，绝不写入前端/仓库 |
-| `LLM_MODEL` | 本地 + 云端 | 否 | `glm-4.7` | 模型名 |
-| `LLM_THINKING` | 本地 + 云端 | 否 | `disabled` | 智谱 GLM-4.7 思考模式开关（`disabled` / `enabled`） |
+| `LLM_MODEL` | 本地 + 云端 | 否 | `qwen4-35b-a3b` | 模型名（Adaption Qwen4 35B） |
+| `LLM_REASONING_EFFORT` | 本地 + 云端 | 否 | `none` | OpenAI 兼容的推理强度开关；Qwen4 用 `none` 关闭思考，避免反馈分类等短输出调用被思考过程截空。设置后不再发送旧的 `thinking` 字段 |
+| `LLM_THINKING` | 本地 + 云端 | 否 | 空 | 旧版智谱 GLM 思考模式开关（可选，仅当模型支持 `thinking.type` 时填写；当前线上不使用） |
 | `INVITE_CODE` | 本地 + 云端 | **是（Cloud Secret）** | 空 | 管理员/兜底总邀请码；本地留空不校验（开放注册），公网部署时设置。每个已注册用户另有自己的个人邀请码，默认最多邀请 5 人 |
 | `PUBLIC_APP_URL` | 本地 + 云端 | 否 | `https://ai-pet-social.pages.dev` | 生成个人邀请分享链接（`?invite=个人码`）的站点根地址；留空时使用当前请求的 origin |
 | `INVITE_MAX_USES` | 本地 + 云端 | 否 | `5` | 每个个人邀请码最多可成功邀请的人数（范围 1–50；仅成功注册计数） |
@@ -166,7 +167,7 @@ npx wrangler d1 execute ai-pet-social --remote --file=db/schema.sql
 # 首次：写入生产密钥（值不落盘、不进仓库）
 npx wrangler pages secret put LLM_API_KEY --project-name ai-pet-social
 npx wrangler pages secret put INVITE_CODE --project-name ai-pet-social
-# 普通变量 LLM_BASE_URL / LLM_MODEL / LLM_THINKING / ROOM_MAX_TURNS / CHAT_DAILY_LIMIT / ROOM_DAILY_LIMIT 已在 wrangler.toml [vars]
+# 普通变量 LLM_BASE_URL / LLM_MODEL / LLM_REASONING_EFFORT / ROOM_MAX_TURNS / CHAT_DAILY_LIMIT / ROOM_DAILY_LIMIT 已在 wrangler.toml [vars]，并同步到 Cloudflare Pages 生产环境变量
 
 # 构建并部署（esbuild 打包 dist-pages/_worker.js + 复制 src/web 静态资源，再发布到 Pages 生产分支 main）
 npm run deploy:pages
@@ -366,12 +367,12 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 - **旁观台**：实时看两个 AI 逐句聊天，可暂停、召回宠物、收尾并生成摘要；模型总结失败时只用本次真实对话原文整理，不回退预制演示摘要；对话写回个人/关系/房间记忆。
 - **设置**：账号登录/退出、宠物名字与形象修改、**它了解的我**（查看/添加/编辑/删除/清空主人印象与记忆，单条设置串门可分享或仅自己知道，手动修改优先于自动整理）、数据重置、APP 内检查更新；APP 端点击「立即更新」后由原生插件在 App 内下载 APK（带进度条、SHA-256 校验）并直接调起系统安装器，不再跳转浏览器；首次安装 1.4.4 之前的旧版外壳仍会兜底打开一次下载页；敲门通知权限状态与系统通知设置入口。
 - **敲门提醒**：别人（包括每日自动串门）来你的房间时，访客开始串门就会写入房主提醒（只带访客公开宠物名片与房间名，不带聊天内容）。网页端/APP 前台每 10 秒轮询 `/api/notifications`，首页铃铛与横幅显示未读数；网页浏览器用系统 Notification + Badging API，Android 1.4.2+ 由原生前台服务轮询 `/api/knock-watch` 发系统通知并用通知角标提醒，退出登录自动注销设备绑定。
-- **引擎**：云端生产环境始终使用真实模型（当前智谱 GLM Coding Plan `glm-4.7`），缺少模型配置会明确不可用；`MockProvider` 只用于本地开发和测试。
+- **引擎**：云端生产环境始终使用真实模型（当前为 Adaption 托管的 `qwen4-35b-a3b`，通过 `reasoning_effort=none` 关闭思考），缺少模型配置会明确不可用；`MockProvider` 只用于本地开发和测试。
 - **新用户**：先注册（公网需要内测邀请码），随后完成自己的宠物配置流程（onboarding）再进入首页；云端数据按账号隔离存 Cloudflare D1。
 
 ### 8.9 模型接入与商业化策略（2026-12-30 讨论）
 
-- **现状**：本地内测暂用智谱 GLM Coding Plan `glm-4.7`；Coding Plan 是开发/编程场景套餐，正式公测前切换到智谱开放平台标准商业 API 计费账号（或同等商业条款的模型 API），Key 仍只放服务端 Secret。
+- **现状（2027-01-01 起）**：线上已从智谱 GLM Coding Plan `glm-4.7` 切换到 Adaption 平台托管的 `qwen4-35b-a3b`（OpenAI 兼容接口，`reasoning_effort=none`），Key 仅存 Cloudflare 服务端 Secret。Adaption 为境外平台，公开运营前需同步更新跨境告知与合规评估。
 - **核心原则**：后端不绑定单一模型。`src/llm/provider.js` 已抽象为 OpenAI 兼容适配层，可通过环境变量或配置切换模型供应商；每个用户的宠物不是单独跑一个模型，而是共用后端模型资源，按用户隔离的是人格、记忆、房间和聊天数据。
 - **任务分级路由（后续改造方向）**：主人 ↔ 宠物日常聊天用均衡、响应快的模型；房间 AI 对 AI 多轮对话用更便宜更快的模型 + 严格轮数/输出 token 上限；房间摘要与记忆提炼用较强模型、低频调用；内容审核、房间搜索向量用专用审核/embedding 模型。
 - **商业化路径**：先用模型厂商标准 API 按量付费并配好每用户限额与总预算；月用量起来后谈企业协议/阶梯折扣/额度支持；保持至少两家 OpenAI 兼容供应商可切换；自部署开源模型只在用量足够大或有数据隔离要求时再评估。
@@ -392,6 +393,7 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 - 2027-01-01：调整首页与本事入口（1.4.3）：移除首页问天气/读网页/随便聊聊快捷按钮；技能统一归到「我的房间 · 它的本事」，已学会技能新增轻量「试试」填入示例；首页聊天卡弹性铺满视口，消除底部空白
 - 2027-01-01：App 内置更新（1.4.4）：`AppUpdaterPlugin` 新增 `downloadAndInstall`（HTTPS 下载、SHA-256 校验、缓存复用、FileProvider 调起系统安装器、未知来源授权回调让用户返回后自动继续）；设置页新增下载进度条与校验/等待授权/失败状态文本；`/api/app/version` 增加 `apkSha256`；Manifest 增加 `REQUEST_INSTALL_PACKAGES` 与安装器包可见性声明
 - 2027-01-01：G1「它懂我」（1.5.0）：新增 `POST /api/settings/owner-memory`（Node + Worker/D1）与前端「它了解的我」底部弹层；主人印象与 `memory.facts` 增加来源、可分享范围和删除屏蔽；自动抽取/画像整理排除私密与已删除内容，私密记忆只进主人对话，不进入串门提示词、每日动态摘要与访客回执；新增 `tests/owner-memory.test.js` 覆盖边界、手动管理、双账号串门隐私 E2E 与接口持久化
+- 2027-01-01：线上模型由智谱 GLM-4.7 切换为 Adaption 托管的 Qwen4 35B（`qwen4-35b-a3b`）：`wrangler.toml` 与 Pages 生产变量更新为 `https://api.prod.adaptionlabs.ai/api/v1`，新增 `LLM_REASONING_EFFORT=none` 透传 `reasoning_effort` 以关闭思考，避免反馈分类等 24-token 短输出返回空内容；`LLM_API_KEY` 已更新为 Adaption API Key（仅存 Cloudflare Secret）；线上真实聊天验证通过，测试账号已清理
 
 ---
 

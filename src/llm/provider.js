@@ -31,7 +31,9 @@ export function createProvider(env = process.env, { allowMock = true } = {}) {
       baseUrl: env.LLM_BASE_URL,
       apiKey: env.LLM_API_KEY || 'not-needed',
       model: env.LLM_MODEL || 'gpt-4o-mini',
-      thinking: env.LLM_THINKING || '',
+      // 新的 reasoning_effort 开关优先；同时存在旧的 LLM_THINKING 时不再发 thinking，避免不兼容厂商报 400
+      thinking: env.LLM_REASONING_EFFORT ? '' : (env.LLM_THINKING || ''),
+      reasoningEffort: env.LLM_REASONING_EFFORT || '',
     });
   }
   return allowMock ? new MockProvider() : new UnavailableProvider();
@@ -428,13 +430,14 @@ export class MockProvider {
 }
 
 export class OpenAICompatibleProvider {
-  constructor({ baseUrl, apiKey, model, thinking = '' }) {
+  constructor({ baseUrl, apiKey, model, thinking = '', reasoningEffort = '' }) {
     this.name = 'openai-compatible';
     this.label = `真实模型 · ${model}`;
     this.baseUrl = String(baseUrl).trim().replace(/\/+$/, '');
     this.apiKey = String(apiKey || '').trim();
     this.model = String(model || '').trim();
     this.thinking = String(thinking || '').trim();
+    this.reasoningEffort = String(reasoningEffort || '').trim();
   }
 
   async _complete(messages, { temperature = 0.8, maxTokens = 300, timeoutMs = 60000 } = {}) {
@@ -446,6 +449,8 @@ export class OpenAICompatibleProvider {
     };
     // 智谱等部分模型支持 thinking.type=disabled，对话类场景关掉思考更快、更省额度
     if (this.thinking) payload.thinking = { type: this.thinking };
+    // OpenAI 兼容的推理强度开关（如 Adaption 的 Qwen4 支持 reasoning_effort=none 关闭思考）
+    if (this.reasoningEffort) payload.reasoning_effort = this.reasoningEffort;
     // 同时兼容 Node 与 Cloudflare Workers 的超时控制
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
