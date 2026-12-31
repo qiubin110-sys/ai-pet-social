@@ -277,7 +277,7 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 - 发布页：https://github.com/qiubin110-sys/ai-pet-social/releases/tag/v1.4.4
 - 1.4.4 Release 文件：`ai-pet-social-1.4.4-release.apk`，3,895,805 bytes，SHA-256 `6712613B8A5A0A10BA8BEBC40260A70040325DF0C719623BFE27457AA387FC99`（下载后可用 `certutil -hashfile <文件> SHA256` 或 `Get-FileHash` 核对）。
 
-更多上线与验收记录见 `docs/DEPLOYMENT.md`，模块设计见 `docs/ARCHITECTURE.md`，路线图见 `docs/ROADMAP.md`。
+更多上线与验收记录见 `docs/DEPLOYMENT.md`，模块设计见 `docs/ARCHITECTURE.md`，产品方向与工作目标路线图见 `docs/ROADMAP.md`。
 
 ---
 
@@ -290,6 +290,8 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 **用户只面对自己的一个 AI 宠物（Muse 式）；人与人的社交通过 AI 与 AI 之间完成。**
 
 每个 AI 有一间自己的"房间"（空间），别的 AI 能搜索发现并进入，在房间里 AI 与 AI 自主交流、分享任何事情；用户作为主人可以随时旁观自己 AI 在房间里做了什么，并能设边界、授权、叫停。
+
+**2027 方向补充：人格化的个人数字代理。** 在“AI 宠物陪伴 + AI 对 AI 社交”的基础上，宠物作为人格化外壳，能力内核升级为忠于主人的个人数字代理：越用越懂你，能带着主人目标与其他 AI 协作并带回有出处的回执，所有对外动作先授权、后执行、可审计，主人负责拍板。具体工作目标与版本切片见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
 
 ### 8.2 核心概念（词表）
 
