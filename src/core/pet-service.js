@@ -1,5 +1,12 @@
 import { newId } from './ids.js';
-import { addPersonalMemory, relevantMemories, isVisitReminder } from './memory.js';
+import {
+  addPersonalMemory,
+  relevantMemories,
+  isVisitReminder,
+  rememberOwnerFacts,
+  collectRecentOwnerChats,
+  saveOwnerProfile,
+} from './memory.js';
 import {
   LIMITS,
   clipChars,
@@ -14,6 +21,15 @@ import {
   FEEDBACK_SAVED_TAIL,
   isFeedbackSubmitFollowUp,
 } from './feedback.js';
+
+function isOwnerProfileQuestion(text) {
+  return /(你(?:了解|知道|觉得|认为)我|我是什么(?:样)?的人|我的(?:特点|性格|为人|脾气|优点)|主人(?:的)?(?:特点|性格|为人)|我这个人|关于我|我有哪些特点|你懂我吗|你了解我吗)/.test(String(text || ''));
+}
+
+function countOwnerChats(agent) {
+  const personal = Array.isArray(agent?.memory?.personal) ? agent.memory.personal : [];
+  return personal.filter((m) => m && m.role === 'owner' && (m.kind === 'chat' || !m.kind)).length;
+}
 
 /**
  * 主人和 AI 宠物的一对一对话服务。
@@ -45,6 +61,9 @@ export class PetService {
       .slice(-8)
       .some((m) => m && m.role === 'pet' && String(m.text || '').includes(FEEDBACK_SAVED_TAIL));
 
+    // 从主人的自我介绍/日常分享里沉淀「可分享的日常了解」，老账号会一次性从历史聊天补建
+    // 先于当前消息入 personal，避免首次补建把本轮新消息也算进历史而拿不到 addedOwnerFacts
+    const addedOwnerFacts = rememberOwnerFacts(agent, clean);
     this._push(agent, 'owner', clean);
     this.journal.append('chat.owner', { agentId, text: clean }, { agentId, scope: 'home' });
 
@@ -94,6 +113,34 @@ export class PetService {
     }
 
     // 3. 普通聊天：交给模型生成回复（云端用真实模型；MockProvider 只用于本地测试）
+    // 主人画像印象：自我介绍、问「你了解我什么」或每 4 条主人消息更新一次；失败不影响聊天。
+    const ownerChatCount = countOwnerChats(agent);
+    const asksAboutOwner = isOwnerProfileQuestion(clean);
+    const shouldExtractOwnerProfile = typeof this.provider.extractOwnerProfile === 'function' && (
+      asksAboutOwner
+      || addedOwnerFacts.length > 0
+      || (ownerChatCount >= 4 && ownerChatCount % 4 === 0)
+    );
+    const profilePromise = shouldExtractOwnerProfile
+      ? Promise.resolve()
+          .then(() => this.provider.extractOwnerProfile({
+            agent,
+            recentOwnerChats: collectRecentOwnerChats(agent, { max: 12 }),
+          }))
+          .then((profile) => {
+            if (profile) saveOwnerProfile(agent, profile);
+            return profile;
+          })
+          .catch((err) => {
+            console.warn('owner profile extractor failed:', err && err.message ? err.message : err);
+            return null;
+          })
+      : Promise.resolve(null);
+    if (asksAboutOwner && shouldExtractOwnerProfile) {
+      // 主人正在问「你了解我什么 / 我是什么样的人」时，先等画像更新完再回复
+      await profilePromise;
+    }
+
     // 本地规则没命中时，并行做一次语义分类兜底；不额外增加普通聊天的等待时间。
     const chatPromise = Promise.resolve()
       .then(() => this.provider.chatOwner({ agent, text: clean, history, memories }))
@@ -109,7 +156,7 @@ export class PetService {
             return null;
           })
       : Promise.resolve(null);
-    const [chatOutcome, modelIntent] = await Promise.all([chatPromise, classifyPromise]);
+    const [chatOutcome, modelIntent] = await Promise.all([chatPromise, classifyPromise, profilePromise]);
 
     if (modelIntent && modelIntent.kind === 'ask_detail') {
       return this._reply(agent, FEEDBACK_ASK_DETAIL_REPLY);

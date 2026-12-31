@@ -8,6 +8,7 @@ import { createProvider } from './llm/provider.js';
 import { JsonStore } from './store/json-store.js';
 import { httpError } from './core/errors.js';
 import { computeCompanionDays, shanghaiDay } from './core/daily.js';
+import { collectOwnerFacts, collectOwnerProfile } from './core/memory.js';
 import {
   LIMITS,
   countChars,
@@ -708,6 +709,26 @@ export function createApp(options = {}) {
     };
     if (!remoteAgent.memory.personal) remoteAgent.memory.personal = [];
     if (!remoteAgent.memory.relationships) remoteAgent.memory.relationships = {};
+    // 只带对方主人「可分享的日常了解」，不带对方聊天记录与敏感隐私；每次刷新，保证用到对方最新画像
+    const hostFacts = collectOwnerFacts(hostAgent, { max: 12 });
+    const nowIso = new Date().toISOString();
+    remoteAgent.memory.facts = hostFacts.map((text, i) => ({
+      id: `hostfact_${i}_${Date.now()}`,
+      text,
+      ts: nowIso,
+      shareable: true,
+    }));
+    remoteAgent.memory.factsBackfilled = true;
+    const hostProfile = collectOwnerProfile(hostAgent, { maxTraits: 5 });
+    if (hostProfile) {
+      remoteAgent.memory.ownerProfile = {
+        traits: [...hostProfile.traits],
+        summary: hostProfile.summary,
+        ...(hostProfile.updatedAt ? { updatedAt: hostProfile.updatedAt } : {}),
+      };
+    } else {
+      delete remoteAgent.memory.ownerProfile;
+    }
     agents.set(remoteAgentId, remoteAgent);
 
     const existingRoom = registry.get(remoteRoomId);
