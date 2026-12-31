@@ -653,6 +653,15 @@ export function createServer({
           return json(res, 200, { ok: true, state });
         }
 
+        if (pathname === '/api/settings/owner-memory' && req.method === 'POST') {
+          await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
+          const body = await readJson(req, 16 * 1024);
+          const snapshot = app.updateOwnerMemory(body);
+          app.flush();
+          const state = await stateWithVisits(snapshot, userStore, auth.user.id);
+          return json(res, 200, { ok: true, state });
+        }
+
         if (pathname === '/api/feedback' && req.method === 'GET') {
           const rows = await userStore.listFeedback(auth.user.id, FEEDBACK_LIST_LIMIT);
           const items = rows.map(publicFeedback).filter(Boolean);

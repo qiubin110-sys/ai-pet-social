@@ -5,6 +5,7 @@ import {
   isVisitReminder,
   rememberOwnerFacts,
   collectRecentOwnerChats,
+  collectOwnerExcludedChatTexts,
   saveOwnerProfile,
 } from './memory.js';
 import {
@@ -116,17 +117,24 @@ export class PetService {
     // 主人画像印象：自我介绍、问「你了解我什么」或每 4 条主人消息更新一次；失败不影响聊天。
     const ownerChatCount = countOwnerChats(agent);
     const asksAboutOwner = isOwnerProfileQuestion(clean);
-    const shouldExtractOwnerProfile = typeof this.provider.extractOwnerProfile === 'function' && (
+    const ownerProfileIsManual = agent?.memory?.ownerProfile?.source === 'user';
+    const shouldExtractOwnerProfile = !ownerProfileIsManual && typeof this.provider.extractOwnerProfile === 'function' && (
       asksAboutOwner
       || addedOwnerFacts.length > 0
       || (ownerChatCount >= 4 && ownerChatCount % 4 === 0)
     );
     const profilePromise = shouldExtractOwnerProfile
       ? Promise.resolve()
-          .then(() => this.provider.extractOwnerProfile({
-            agent,
-            recentOwnerChats: collectRecentOwnerChats(agent, { max: 12 }),
-          }))
+          .then(() => {
+            // 清空过记忆后只从之后的新聊天里重新整理；私密记忆相关的原话不送给画像整理器
+            const recentOwnerChats = collectRecentOwnerChats(agent, {
+              max: 12,
+              since: agent?.memory?.ownerProfileResetAt || '',
+              afterChatCount: agent?.memory?.ownerProfileResetChatCount || 0,
+              excludeTexts: collectOwnerExcludedChatTexts(agent),
+            });
+            return this.provider.extractOwnerProfile({ agent, recentOwnerChats });
+          })
           .then((profile) => {
             if (profile) saveOwnerProfile(agent, profile);
             return profile;

@@ -93,7 +93,7 @@ test('品牌一致：应用名统一为「连宠」', () => {
   assert.equal(capacitor.appName, '连宠');
   assert.match(strings, /<string name="app_name">连宠<\/string>/);
   assert.match(strings, /<string name="title_activity_main">连宠<\/string>/);
-  assert.equal(packageJson.version, '1.4.4');
+  assert.equal(packageJson.version, '1.5.0');
   assert.ok(!html.includes('AI 宠物社交'));
   assert.ok(!appJs.includes('AI 宠物社交'));
   assert.ok(!strings.includes('AI宠物社交'));

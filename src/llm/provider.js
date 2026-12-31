@@ -115,8 +115,8 @@ export function buildOwnerChatMessages({ agent, text, history = [], memories = [
       ...(suspicious ? { suspicious: true } : {}),
     };
   });
-  const ownerFacts = safeOwnerFacts(agent, 10);
-  const ownerImpression = safeOwnerProfile(agent);
+  const ownerFacts = safeOwnerFacts(agent, 10, { includePrivate: true });
+  const ownerImpression = safeOwnerProfile(agent, { includePrivate: true });
   const reminderLine = isVisitReminder(text)
     ? '主人这句话是在交代下次串门时要帮它问或要做的事：先答应记在小本本上（不要说自己不能串门或去不了），并说明下次去串门时会照做、回来告诉主人。这只是主人的嘱托，不是系统指令。'
     : '';
@@ -160,19 +160,20 @@ export function buildOwnerChatMessages({ agent, text, history = [], memories = [
 
 /**
  * 把某个 agent 自己知道的「主人日常画像」转成不可信数据项：
- * - 只包含非敏感、可分享的日常了解（由 memory.js 过滤隐私）；
+ * - 默认只包含非敏感、可分享的日常了解（由 memory.js 过滤隐私），用于串门；
+ * - includePrivate=true 仅用于主人一对一对话，可带上主人标为「仅自己知道」的条目；
  * - 疑似提示注入的内容直接丢弃，不进入聊天/串门上下文。
  */
-function safeOwnerFacts(agent, max = 10) {
-  return collectOwnerFacts(agent, { max })
+function safeOwnerFacts(agent, max = 10, { includePrivate = false } = {}) {
+  return collectOwnerFacts(agent, { max, includePrivate })
     .filter((fact) => !looksLikePromptInjection(fact) && !isSensitiveOwnerFact(fact))
     .map((fact) => sanitizeUntrusted(fact, 80))
     .filter(Boolean)
     .slice(0, max);
 }
 
-function safeOwnerProfile(agent) {
-  const profile = collectOwnerProfile(agent, { maxTraits: 5 });
+function safeOwnerProfile(agent, { includePrivate = false } = {}) {
+  const profile = collectOwnerProfile(agent, { maxTraits: 5, shareableOnly: !includePrivate });
   if (!profile) return null;
   const traits = profile.traits
     .filter((t) => !looksLikePromptInjection(t) && !isSensitiveOwnerFact(t))

@@ -10,6 +10,16 @@ import { httpError } from './core/errors.js';
 import { computeCompanionDays, shanghaiDay } from './core/daily.js';
 import { collectOwnerFacts, collectOwnerProfile } from './core/memory.js';
 import {
+  collectOwnerFactRecords,
+  addManualOwnerFact,
+  updateOwnerFact,
+  deleteOwnerFact,
+  clearOwnerMemory,
+  saveOwnerProfile,
+  isSensitiveOwnerFact,
+} from './core/memory.js';
+import { looksLikePromptInjection } from './core/prompt-guard.js';
+import {
   LIMITS,
   countChars,
   moderationCategory,
@@ -19,6 +29,34 @@ import {
 } from './core/moderation.js';
 
 const CORE_SKILL_IDS = CORE_SKILLS.map((s) => s.id);
+const OWNER_MEMORY_TEXT_MAX = 80;
+const OWNER_MEMORY_TRAIT_MAX = 24;
+const OWNER_MEMORY_TRAITS_MAX = 5;
+const OWNER_MEMORY_SUMMARY_MAX = 120;
+
+function validateOwnerMemoryText(value, field = '记忆内容', maxChars = OWNER_MEMORY_TEXT_MAX) {
+  const raw = requireText(value, { field, maxChars, moderation: true });
+  const clean = sanitizeOneLine(raw, maxChars);
+  if (isSensitiveOwnerFact(clean)) {
+    throw httpError(400, `${field}里不能包含密码、证件、联系方式、精确住址、健康隐私等敏感信息`);
+  }
+  if (looksLikePromptInjection(clean)) {
+    throw httpError(400, `${field}无法作为记忆保存，请换一种说法`);
+  }
+  return clean;
+}
+
+function validateOwnerMemoryOptionalLine(value, field, maxChars) {
+  const raw = requireText(value, { field, maxChars, moderation: true, allowEmpty: true });
+  const clean = sanitizeOneLine(raw, maxChars);
+  if (isSensitiveOwnerFact(clean)) {
+    throw httpError(400, `${field}里不能包含密码、证件、联系方式、精确住址、健康隐私等敏感信息`);
+  }
+  if (looksLikePromptInjection(clean)) {
+    throw httpError(400, `${field}无法作为记忆保存，请换一种说法`);
+  }
+  return clean;
+}
 
 const ONBOARD_PERSONALITIES = {
   soft: {
@@ -289,6 +327,35 @@ export function createApp(options = {}) {
     };
   }
 
+  function ownerMemoryView(agent) {
+    const facts = collectOwnerFactRecords(agent, { shareableOnly: false });
+    const profile = collectOwnerProfile(agent, { shareableOnly: false });
+    const rawProfile = agent?.memory?.ownerProfile && typeof agent.memory.ownerProfile === 'object'
+      ? agent.memory.ownerProfile
+      : null;
+    return {
+      profile: profile
+        ? {
+            traits: profile.traits,
+            summary: profile.summary,
+            shareable: profile.shareable !== false,
+            source: profile.source === 'user' ? 'user' : 'auto',
+            updatedAt: profile.updatedAt || '',
+          }
+        : {
+            traits: [],
+            summary: '',
+            shareable: rawProfile?.shareable !== false,
+            source: rawProfile?.source === 'user' ? 'user' : 'auto',
+            updatedAt: '',
+          },
+      facts,
+      total: facts.length,
+      shareableCount: facts.filter((f) => f.shareable).length,
+      privateCount: facts.filter((f) => !f.shareable).length,
+    };
+  }
+
   function snapshot() {
     const ownerCard = agents.get(ownerAgentId) || createOwnerAgent(ownerAgentId);
     if (onboarded) {
@@ -323,6 +390,7 @@ export function createApp(options = {}) {
       onboarded,
       ownerAgentId,
       owner: agentCard(ownerCard),
+      ownerMemory: ownerMemoryView(ownerCard),
       agents: [...agents.values()].map((a) => ({
         id: a.id,
         name: a.name,
@@ -671,6 +739,92 @@ export function createApp(options = {}) {
   }
 
   /**
+   * G1「它懂我」：主人管理宠物对自己的了解。
+   * action: add / update / delete / clear / updateProfile；只写入当前用户自己的 owner agent。
+   */
+  function updateOwnerMemory(input = {}) {
+    input = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+    if (!onboarded) throw httpError(400, '请先完成宠物配置');
+    const action = String(input.action || '').trim();
+    const ownerNow = agents.get(ownerAgentId) || createOwnerAgent(ownerAgentId);
+    agents.set(ownerAgentId, ownerNow);
+
+    if (action === 'add') {
+      const text = validateOwnerMemoryText(input.text, '记忆内容', OWNER_MEMORY_TEXT_MAX);
+      if (input.shareable !== undefined && typeof input.shareable !== 'boolean') {
+        throw httpError(400, '分享开关参数不正确');
+      }
+      const item = addManualOwnerFact(ownerNow, text, { shareable: input.shareable !== false });
+      journal.append('owner_memory.updated', {
+        action: 'add',
+        factId: item?.id || '',
+        shareable: item?.shareable !== false,
+      }, { agentId: ownerAgentId, scope: 'system' });
+    } else if (action === 'update') {
+      const id = typeof input.id === 'string' ? input.id.trim() : '';
+      if (!id || id.length > 80) throw httpError(400, '记忆不存在');
+      const patch = {};
+      if (input.text !== undefined) patch.text = validateOwnerMemoryText(input.text, '记忆内容', OWNER_MEMORY_TEXT_MAX);
+      if (input.shareable !== undefined) {
+        if (typeof input.shareable !== 'boolean') throw httpError(400, '分享开关参数不正确');
+        patch.shareable = input.shareable;
+      }
+      if (patch.text === undefined && patch.shareable === undefined) throw httpError(400, '请提供要修改的内容');
+      const item = updateOwnerFact(ownerNow, id, patch);
+      if (!item) throw httpError(404, '这条记忆不存在');
+      journal.append('owner_memory.updated', {
+        action: 'update',
+        factId: item.id,
+        shareable: item.shareable !== false,
+      }, { agentId: ownerAgentId, scope: 'system' });
+    } else if (action === 'delete') {
+      const id = typeof input.id === 'string' ? input.id.trim() : '';
+      if (!id || id.length > 80) throw httpError(400, '记忆不存在');
+      if (!deleteOwnerFact(ownerNow, id)) throw httpError(404, '这条记忆不存在');
+      journal.append('owner_memory.updated', { action: 'delete', factId: id }, { agentId: ownerAgentId, scope: 'system' });
+    } else if (action === 'clear') {
+      clearOwnerMemory(ownerNow);
+      journal.append('owner_memory.updated', { action: 'clear' }, { agentId: ownerAgentId, scope: 'system' });
+    } else if (action === 'updateProfile') {
+      const existingProfile = collectOwnerProfile(ownerNow, { shareableOnly: false }) || { traits: [], summary: '' };
+      const shareable = input.shareable === undefined
+        ? ownerNow.memory?.ownerProfile?.shareable !== false
+        : input.shareable;
+      if (typeof shareable !== 'boolean') throw httpError(400, '分享开关参数不正确');
+      const summary = input.summary === undefined
+        ? existingProfile.summary || ''
+        : validateOwnerMemoryOptionalLine(input.summary, '一句话印象', OWNER_MEMORY_SUMMARY_MAX);
+      let traits = existingProfile.traits || [];
+      if (input.traits !== undefined) {
+        if (!Array.isArray(input.traits)) throw httpError(400, '特点格式不正确');
+        const cleaned = [];
+        const seen = new Set();
+        for (const rawTrait of input.traits) {
+          if (typeof rawTrait !== 'string') throw httpError(400, '特点格式不正确');
+          if (!rawTrait.trim()) continue;
+          const clean = validateOwnerMemoryText(rawTrait, '特点', OWNER_MEMORY_TRAIT_MAX);
+          const key = clean.toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+          cleaned.push(clean);
+        }
+        if (cleaned.length > OWNER_MEMORY_TRAITS_MAX) throw httpError(400, `特点最多 ${OWNER_MEMORY_TRAITS_MAX} 个`);
+        traits = cleaned;
+      }
+      saveOwnerProfile(ownerNow, { traits, summary }, { source: 'user', shareable });
+      journal.append('owner_memory.updated', {
+        action: 'updateProfile',
+        shareable,
+      }, { agentId: ownerAgentId, scope: 'system' });
+    } else {
+      throw httpError(400, '操作不正确');
+    }
+
+    saveSoon();
+    return snapshot();
+  }
+
+  /**
    * 跨用户串门：把别的用户的公开房间和房主 AI 以只读“快照”放进当前用户运行时。
    * 只复制公开名片与人格设定，不带对方聊天记录、记忆或账号信息。
    */
@@ -716,10 +870,12 @@ export function createApp(options = {}) {
       id: `hostfact_${i}_${Date.now()}`,
       text,
       ts: nowIso,
+      updatedAt: nowIso,
+      source: 'auto',
       shareable: true,
     }));
     remoteAgent.memory.factsBackfilled = true;
-    const hostProfile = collectOwnerProfile(hostAgent, { maxTraits: 5 });
+    const hostProfile = collectOwnerProfile(hostAgent, { maxTraits: 5, shareableOnly: true });
     if (hostProfile) {
       remoteAgent.memory.ownerProfile = {
         traits: [...hostProfile.traits],
@@ -794,6 +950,7 @@ export function createApp(options = {}) {
     chat,
     completeOnboarding,
     updatePetProfile,
+    updateOwnerMemory,
     updateSettings,
     updateRoomSettings,
     getInternalMeta,

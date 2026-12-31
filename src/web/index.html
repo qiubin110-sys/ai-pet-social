@@ -350,6 +350,17 @@
           </div>
 
           <div class="card settings-card">
+            <div class="card-head">它了解的我 <em id="settingsOwnerMemorySummary">—</em></div>
+            <div class="settings-row">
+              <div>
+                <b>宠物记住的关于你的事</b>
+                <small>可以随时查看、修改或删除；标为「仅自己知道」的内容只用于你们私聊，不会带进串门</small>
+              </div>
+              <button type="button" class="ghost-btn owner-memory-entry-btn" id="openOwnerMemoryBtn">管理 ›</button>
+            </div>
+          </div>
+
+          <div class="card settings-card">
             <div class="card-head">宠物动态</div>
             <div class="settings-row">
               <div>
@@ -498,6 +509,18 @@
               <button type="submit" class="primary-btn" id="roomEditSaveBtn">保存</button>
             </div>
           </form>
+        </div>
+      </div>
+
+      <!-- 它了解的我底部弹层 -->
+      <div class="sheet-mask" id="ownerMemoryMask" aria-hidden="true">
+        <div class="sheet owner-memory-sheet" role="dialog" aria-modal="true" aria-labelledby="ownerMemoryTitle">
+          <div class="sheet-handle"></div>
+          <div class="sheet-head">
+            <b id="ownerMemoryTitle">它了解的我</b>
+            <button type="button" class="close-btn" id="closeOwnerMemoryBtn" aria-label="关闭">✕</button>
+          </div>
+          <div id="ownerMemoryContent"></div>
         </div>
       </div>
 

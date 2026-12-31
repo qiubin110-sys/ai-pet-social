@@ -59,6 +59,9 @@
   var obStep = 1;
   var roomEditDraft = null;
   var roomEditSaving = false;
+  var ownerMemoryEditingId = '';
+  var ownerMemoryProfileEditing = false;
+  var ownerMemoryBusy = false;
   var myFeedback = [];
   var feedbackListLoaded = false;
   var feedbackListLoading = false;
@@ -292,6 +295,14 @@
       feedbackMask.classList.remove('open');
       feedbackMask.setAttribute('aria-hidden', 'true');
     }
+    var ownerMemoryMask = $('#ownerMemoryMask');
+    if (ownerMemoryMask) {
+      ownerMemoryMask.classList.remove('open');
+      ownerMemoryMask.setAttribute('aria-hidden', 'true');
+    }
+    ownerMemoryEditingId = '';
+    ownerMemoryProfileEditing = false;
+    ownerMemoryBusy = false;
     if ((!mode || mode === 'login') && pendingInviteCode && !currentUser) mode = 'register';
     setAuthMode(mode || 'login');
     setConn(false, '请先登录');
@@ -2911,6 +2922,264 @@
     });
   }
 
+  /* ================= G1 它了解的我 ================= */
+
+  function ownerMemorySnapshot() {
+    var mem = state && state.ownerMemory;
+    if (!mem || typeof mem !== 'object') {
+      return {
+        profile: { traits: [], summary: '', shareable: true, source: 'auto', updatedAt: '' },
+        facts: [],
+        total: 0,
+        shareableCount: 0,
+        privateCount: 0,
+      };
+    }
+    return mem;
+  }
+
+  function formatOwnerMemoryTime(iso) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    var now = new Date();
+    var md = (d.getMonth() + 1) + '月' + d.getDate() + '日';
+    return d.getFullYear() !== now.getFullYear() ? (d.getFullYear() + '年' + md) : md;
+  }
+
+  function ownerMemorySetError(msg) {
+    var el = $('#ownerMemoryError');
+    if (el) el.textContent = msg || '';
+  }
+
+  function renderOwnerMemorySheet() {
+    var el = $('#ownerMemoryContent');
+    if (!el) return;
+    var mem = ownerMemorySnapshot();
+    var facts = Array.isArray(mem.facts) ? mem.facts : [];
+    var profile = mem.profile && typeof mem.profile === 'object' ? mem.profile : {};
+    var profileTraits = Array.isArray(profile.traits) ? profile.traits : [];
+    var profileSummary = String(profile.summary || '');
+    var profileShareable = profile.shareable !== false;
+    var total = facts.length;
+    var shareCount = facts.filter(function (f) { return f && f.shareable !== false; }).length;
+    var privateCount = total - shareCount;
+    var hasProfile = !!profileSummary.trim() || profileTraits.length > 0;
+
+    var statsHtml = '<div class="owner-memory-stats">' +
+      '<span class="owner-memory-stat">共 ' + total + ' 条</span>' +
+      '<span class="owner-memory-stat">串门可分享 ' + shareCount + '</span>' +
+      '<span class="owner-memory-stat">仅自己知道 ' + privateCount + '</span>' +
+    '</div>';
+
+    var profileBodyHtml = '';
+    if (ownerMemoryProfileEditing) {
+      profileBodyHtml =
+        '<form id="ownerMemoryProfileForm" class="owner-memory-profile-form" autocomplete="off">' +
+          '<label class="ob-label" for="ownerMemoryProfileSummary">一句话印象 <small class="room-edit-limit">最多 120 字</small></label>' +
+          '<textarea class="ob-input owner-memory-textarea" id="ownerMemoryProfileSummary" maxlength="120" rows="2" placeholder="比如：说话直接，喜欢研究新功能">' + esc(profileSummary) + '</textarea>' +
+          '<label class="ob-label" for="ownerMemoryProfileTraits">特点 <small class="room-edit-limit">最多 5 个，用逗号分隔</small></label>' +
+          '<input class="ob-input" id="ownerMemoryProfileTraits" type="text" maxlength="140" placeholder="说话直接，喜欢研究新功能" value="' + esc(profileTraits.join('，')) + '">' +
+          '<label class="owner-memory-check"><input type="checkbox" id="ownerMemoryProfileShareable" ' + (profileShareable ? 'checked' : '') + '> 串门时可以分享这段印象</label>' +
+          '<div class="owner-memory-edit-actions">' +
+            '<button type="button" class="ghost-btn" data-owner-memory-profile-cancel>取消</button>' +
+            '<button type="submit" class="primary-btn">保存印象</button>' +
+          '</div>' +
+        '</form>';
+    } else if (hasProfile) {
+      profileBodyHtml =
+        '<div class="owner-memory-profile-summary">' + esc(profileSummary || '（还没有写一句话印象）') + '</div>' +
+        (profileTraits.length
+          ? '<div class="owner-memory-chips">' + profileTraits.map(function (t) {
+              return '<span class="owner-memory-chip">' + esc(t) + '</span>';
+            }).join('') + '</div>'
+          : '') +
+        '<div class="owner-memory-profile-foot">' +
+          '<span>' + (profile.source === 'user' ? '手动编辑' : '自动整理') +
+            (profile.updatedAt ? ' · ' + esc(formatOwnerMemoryTime(profile.updatedAt)) : '') + '</span>' +
+          '<span>' + (profileShareable ? '串门时可分享' : '仅自己知道') + '</span>' +
+        '</div>';
+    } else {
+      profileBodyHtml = '<div class="owner-memory-empty">还没有形成整体印象。聊聊天它会慢慢了解你，也可以点「编辑印象」自己写。</div>';
+    }
+
+    var factsHtml = '';
+    if (!facts.length) {
+      factsHtml = '<div class="owner-memory-empty">还没有记住具体的事。你可以直接在下面添加，或者在聊天里自然告诉它。</div>';
+    } else {
+      factsHtml = facts.map(function (f) {
+        var id = String(f && f.id ? f.id : '');
+        var text = String(f && f.text ? f.text : '');
+        var shareable = !f || f.shareable !== false;
+        if (ownerMemoryEditingId && ownerMemoryEditingId === id) {
+          return '<div class="owner-memory-fact">' +
+            '<form class="owner-memory-edit-form" data-owner-memory-edit-form="' + esc(id) + '" autocomplete="off">' +
+              '<input class="ob-input" data-owner-memory-edit-text type="text" maxlength="80" value="' + esc(text) + '" placeholder="最多 80 字">' +
+              '<label class="owner-memory-check"><input type="checkbox" data-owner-memory-edit-share ' + (shareable ? 'checked' : '') + '> 串门时可以分享</label>' +
+              '<div class="owner-memory-edit-actions">' +
+                '<button type="button" class="ghost-btn" data-owner-memory-edit-cancel>取消</button>' +
+                '<button type="submit" class="primary-btn">保存</button>' +
+              '</div>' +
+            '</form>' +
+          '</div>';
+        }
+        var sourceLabel = f && f.source === 'user' ? '手动' : '自动记住';
+        var timeLabel = formatOwnerMemoryTime((f && (f.updatedAt || f.ts)) || '');
+        return '<div class="owner-memory-fact">' +
+          '<div class="owner-memory-fact-top">' +
+            '<div class="owner-memory-fact-text">' + esc(text) + '</div>' +
+            '<div class="owner-memory-fact-actions">' +
+              '<button type="button" class="owner-memory-icon-btn" data-owner-memory-edit="' + esc(id) + '">编辑</button>' +
+              '<button type="button" class="owner-memory-icon-btn danger" data-owner-memory-delete="' + esc(id) + '">删除</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="owner-memory-fact-meta">' +
+            '<span class="owner-memory-source-tag">' + sourceLabel + (timeLabel ? ' · ' + esc(timeLabel) : '') + '</span>' +
+            '<button type="button" class="owner-memory-share-pill ' + (shareable ? 'share' : 'private') + '" data-owner-memory-share="' + esc(id) + '" data-owner-memory-share-next="' + (shareable ? '0' : '1') + '">' + (shareable ? '串门可分享' : '仅自己知道') + '</button>' +
+          '</div>' +
+        '</div>';
+      }).join('');
+    }
+
+    el.innerHTML =
+      '<p class="owner-memory-intro">这里记录的是宠物在和你一对一聊天时了解到的你。你可以随时查看、修改或删除；标为「仅自己知道」的内容只用于你们私聊，不会带进串门、房间摘要或访客回执。</p>' +
+      statsHtml +
+      '<div class="owner-memory-block">' +
+        '<div class="owner-memory-block-head">' +
+          '<b>它对我的印象</b>' +
+          '<button type="button" class="owner-memory-mini-btn" id="ownerMemoryProfileEditBtn">' + (ownerMemoryProfileEditing ? '收起' : '编辑印象') + '</button>' +
+        '</div>' +
+        profileBodyHtml +
+      '</div>' +
+      '<div class="owner-memory-block">' +
+        '<div class="owner-memory-block-head">' +
+          '<b>它记住的日常</b>' +
+          '<em>可单独设为不可分享</em>' +
+        '</div>' +
+        factsHtml +
+      '</div>' +
+      '<form class="owner-memory-add-form" id="ownerMemoryAddForm" autocomplete="off">' +
+        '<label class="ob-label" for="ownerMemoryAddText">再让它记住一件事 <small class="room-edit-limit">最多 80 字</small></label>' +
+        '<input class="ob-input" id="ownerMemoryAddText" type="text" maxlength="80" placeholder="比如：我喜欢周末去公园散步">' +
+        '<label class="owner-memory-check"><input type="checkbox" id="ownerMemoryAddShareable" checked> 串门时可以分享这件事</label>' +
+        '<div class="owner-memory-error" id="ownerMemoryError" role="alert"></div>' +
+        '<button type="submit" class="primary-btn owner-memory-add-btn" id="ownerMemoryAddBtn">添加</button>' +
+      '</form>' +
+      '<button type="button" class="ghost-btn owner-memory-clear-btn" id="ownerMemoryClearBtn">清空它对我的全部了解</button>';
+  }
+
+  function openOwnerMemorySheet() {
+    if (!state || !state.owner) return;
+    ownerMemoryEditingId = '';
+    ownerMemoryProfileEditing = false;
+    ownerMemoryBusy = false;
+    renderOwnerMemorySheet();
+    var mask = $('#ownerMemoryMask');
+    if (mask) {
+      mask.classList.add('open');
+      mask.setAttribute('aria-hidden', 'false');
+    }
+  }
+
+  function closeOwnerMemorySheet() {
+    if (ownerMemoryBusy) return;
+    var mask = $('#ownerMemoryMask');
+    if (mask) {
+      mask.classList.remove('open');
+      mask.setAttribute('aria-hidden', 'true');
+    }
+    ownerMemoryEditingId = '';
+    ownerMemoryProfileEditing = false;
+  }
+
+  function ownerMemoryPost(body) {
+    if (ownerMemoryBusy) return Promise.resolve(null);
+    ownerMemoryBusy = true;
+    ownerMemorySetError('');
+    return api('/api/settings/owner-memory', { method: 'POST', body: body }).then(function (res) {
+      ownerMemoryBusy = false;
+      if (res && res.state) applySnapshot(res.state);
+      ownerMemoryEditingId = '';
+      ownerMemoryProfileEditing = false;
+      var mask = $('#ownerMemoryMask');
+      if (mask && mask.classList.contains('open')) renderOwnerMemorySheet();
+      return res;
+    }).catch(function (err) {
+      ownerMemoryBusy = false;
+      var msg = err && err.message ? err.message : '请稍后再试';
+      ownerMemorySetError(msg);
+      showToast('保存失败：' + msg);
+      return null;
+    });
+  }
+
+  function submitOwnerMemoryAdd() {
+    var input = $('#ownerMemoryAddText');
+    var cb = $('#ownerMemoryAddShareable');
+    var text = input ? input.value.trim() : '';
+    if (!text) { ownerMemorySetError('写点想让宠物记住的事吧'); return; }
+    ownerMemoryPost({ action: 'add', text: text, shareable: cb ? !!cb.checked : true }).then(function (res) {
+      if (res) showToast('记住啦');
+    });
+  }
+
+  function submitOwnerMemoryProfile() {
+    var summaryEl = $('#ownerMemoryProfileSummary');
+    var traitsEl = $('#ownerMemoryProfileTraits');
+    var shareEl = $('#ownerMemoryProfileShareable');
+    var summary = summaryEl ? summaryEl.value.trim() : '';
+    var traitsRaw = traitsEl ? traitsEl.value.trim() : '';
+    var traits = traitsRaw
+      ? traitsRaw.split(/[，,、\n]+/).map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 5)
+      : [];
+    if (!summary && !traits.length) { ownerMemorySetError('写一句话印象或特点吧'); return; }
+    ownerMemoryPost({
+      action: 'updateProfile',
+      summary: summary,
+      traits: traits,
+      shareable: shareEl ? !!shareEl.checked : true,
+    }).then(function (res) {
+      if (res) showToast('印象已更新');
+    });
+  }
+
+  function submitOwnerMemoryEdit(id, form) {
+    if (!id || !form) return;
+    var input = form.querySelector('[data-owner-memory-edit-text]');
+    var cb = form.querySelector('[data-owner-memory-edit-share]');
+    var text = input ? input.value.trim() : '';
+    if (!text) { showToast('记忆内容不能为空'); return; }
+    ownerMemoryPost({
+      action: 'update',
+      id: id,
+      text: text,
+      shareable: cb ? !!cb.checked : true,
+    }).then(function (res) {
+      if (res) showToast('已保存');
+    });
+  }
+
+  function deleteOwnerMemoryItem(id) {
+    if (!id) return;
+    ownerMemoryPost({ action: 'delete', id: id }).then(function (res) {
+      if (res) showToast('已删除');
+    });
+  }
+
+  function toggleOwnerMemoryShare(id, nextShareable) {
+    if (!id) return;
+    ownerMemoryPost({ action: 'update', id: id, shareable: !!nextShareable }).then(function (res) {
+      if (res) showToast(nextShareable ? '已设为串门可分享' : '已设为仅自己知道');
+    });
+  }
+
+  function clearOwnerMemoryAll() {
+    if (!window.confirm('清空宠物对你的全部了解？画像印象和所有记忆条目都会被删除，且无法恢复。')) return;
+    ownerMemoryPost({ action: 'clear' }).then(function (res) {
+      if (res) showToast('已清空它对你的了解');
+    });
+  }
+
   function renderSettings() {
     if (!state || !state.owner) return;
     var o = state.owner;
@@ -2933,6 +3202,12 @@
       : '网页版';
     var modelEl = $('#settingsModelLabel');
     if (modelEl) modelEl.textContent = (state.mode && state.mode.label) || '—';
+    var ownerMemSummaryEl = $('#settingsOwnerMemorySummary');
+    if (ownerMemSummaryEl) {
+      var ownerMem = state.ownerMemory || {};
+      var ownerMemTotal = Number(ownerMem.total) || 0;
+      ownerMemSummaryEl.textContent = ownerMemTotal ? ('已记住 ' + ownerMemTotal + ' 条') : '还没记下';
+    }
     var toggle = $('#autoVisitToggle');
     if (toggle) {
       var on = !(state.settings && state.settings.autoVisit === false);
@@ -3393,6 +3668,86 @@
         roomEditDraft.admission = admission;
         showRoomEditError('');
         renderRoomEditAdmission();
+      });
+    }
+
+    var openOwnerMemoryBtn = $('#openOwnerMemoryBtn');
+    if (openOwnerMemoryBtn) openOwnerMemoryBtn.addEventListener('click', openOwnerMemorySheet);
+    var closeOwnerMemoryBtn = $('#closeOwnerMemoryBtn');
+    if (closeOwnerMemoryBtn) closeOwnerMemoryBtn.addEventListener('click', closeOwnerMemorySheet);
+    var ownerMemoryMask = $('#ownerMemoryMask');
+    if (ownerMemoryMask) {
+      ownerMemoryMask.addEventListener('click', function (e) {
+        if (e.target === ownerMemoryMask) closeOwnerMemorySheet();
+      });
+    }
+    var ownerMemoryContent = $('#ownerMemoryContent');
+    if (ownerMemoryContent) {
+      ownerMemoryContent.addEventListener('click', function (e) {
+        var target = e.target;
+        if (!(target instanceof Element)) return;
+        var profileEditBtn = target.closest('#ownerMemoryProfileEditBtn');
+        if (profileEditBtn) {
+          ownerMemoryProfileEditing = !ownerMemoryProfileEditing;
+          ownerMemoryEditingId = '';
+          renderOwnerMemorySheet();
+          return;
+        }
+        var profileCancel = target.closest('[data-owner-memory-profile-cancel]');
+        if (profileCancel) {
+          ownerMemoryProfileEditing = false;
+          ownerMemorySetError('');
+          renderOwnerMemorySheet();
+          return;
+        }
+        var editBtn = target.closest('[data-owner-memory-edit]');
+        if (editBtn) {
+          ownerMemoryEditingId = editBtn.getAttribute('data-owner-memory-edit') || '';
+          ownerMemoryProfileEditing = false;
+          renderOwnerMemorySheet();
+          return;
+        }
+        var editCancel = target.closest('[data-owner-memory-edit-cancel]');
+        if (editCancel) {
+          ownerMemoryEditingId = '';
+          renderOwnerMemorySheet();
+          return;
+        }
+        var deleteBtn = target.closest('[data-owner-memory-delete]');
+        if (deleteBtn) {
+          deleteOwnerMemoryItem(deleteBtn.getAttribute('data-owner-memory-delete') || '');
+          return;
+        }
+        var shareBtn = target.closest('[data-owner-memory-share]');
+        if (shareBtn) {
+          var next = shareBtn.getAttribute('data-owner-memory-share-next') === '1';
+          toggleOwnerMemoryShare(shareBtn.getAttribute('data-owner-memory-share') || '', next);
+          return;
+        }
+        var clearBtn = target.closest('#ownerMemoryClearBtn');
+        if (clearBtn) {
+          clearOwnerMemoryAll();
+          return;
+        }
+      });
+      ownerMemoryContent.addEventListener('submit', function (e) {
+        var form = e.target;
+        if (!(form instanceof Element)) return;
+        if (form.id === 'ownerMemoryAddForm') {
+          e.preventDefault();
+          submitOwnerMemoryAdd();
+          return;
+        }
+        if (form.id === 'ownerMemoryProfileForm') {
+          e.preventDefault();
+          submitOwnerMemoryProfile();
+          return;
+        }
+        var editId = form.getAttribute('data-owner-memory-edit-form');
+        if (editId) {
+          e.preventDefault();
+          submitOwnerMemoryEdit(editId, form);
+        }
       });
     }
 
