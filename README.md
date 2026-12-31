@@ -250,6 +250,7 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 
 | 版本 | versionCode | 日期 | 签名 | 说明 |
 |---|---|---|---|---|
+| 1.4.3 | 8 | 2027-01-01 | **正式 release**（v2 签名） | 首页移除问天气、读网页、随便聊聊快捷按钮，技能统一收到「我的房间 · 它的本事」；已学会技能提供轻量「试试」入口（只把示例填入聊天框，不自动发送）；首页聊天卡弹性铺满视口，底部不再留白 |
 | 1.4.2 | 7 | 2026-12-31 | **正式 release**（v2 签名） | 敲门提醒：别人来房间串门时写入房主提醒，首页铃铛/横幅展示并在通知栏、App 图标角标提醒；Android 原生后台守护服务轮询，设置页新增通知权限入口 |
 | 1.4.1 | 6 | 2026-12-31 | **正式 release**（v2 签名） | 应用更名为「连宠」；登录页面、设置页、分享文案、PWA 名称与 Android 桌面名称同步更新；功能与 1.4.0 一致 |
 | 1.4.0 | 5 | 2026-12-31 | **正式 release**（v2 签名） | 设置 → 关于新增邀请朋友内测/分享 App；个人专属邀请码（默认 5 人）；注册绑定邀请关系；安卓支持系统分享面板，旧版自动降级复制 |
@@ -264,6 +265,7 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 - 1.4.0 Release 文件：`ai-pet-social-1.4.0-release.apk`，3,886,385 bytes，SHA-256 `80AB663894FE8125AD7E83C5BE272C8287AD8EAEBB4586D2A1C2345DAC54814A`（下载后可用 `certutil -hashfile <文件> SHA256` 或 `Get-FileHash` 核对）。
 - 发布页：https://github.com/qiubin110-sys/ai-pet-social/releases/tag/v1.4.1
 - 1.4.1 Release 文件：`ai-pet-social-1.4.1-release.apk`，3,886,377 bytes，SHA-256 `6337F50A51E5C516D5241F228037F87F088BFA35B9071122EF7A3FCAD768734C`（下载后可用 `certutil -hashfile <文件> SHA256` 或 `Get-FileHash` 核对）。
+- 1.4.3 Release 文件：`ai-pet-social-1.4.3-release.apk`，3,891,765 bytes，SHA-256 `D0839DEFB8A95D830D2CF43AF5487E0038FC65FCDBC2749499557CDAD4446EC0`（下载后可用 `certutil -hashfile <文件> SHA256` 或 `Get-FileHash` 核对）。
 
 更多上线与验收记录见 `docs/DEPLOYMENT.md`，模块设计见 `docs/ARCHITECTURE.md`，路线图见 `docs/ROADMAP.md`。
 
@@ -344,8 +346,8 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 
 ### 8.8 当前线上能力
 
-- **我的 AI**：和宠物聊天；明确问天气、网页搜索时会自动学会对应技能并直接返回真实结果；读取网页会弹出权限申请卡，批准后抓取公开网页正文；闲聊提到关键词不会误触发技能；登录抖音、发送消息内测期暂未开放。首页有敲门提醒铃铛/横幅，别人来你的房间串门时会记录一条提醒。
-- **我的房间**：开房/管房、门牌/标签/规则/成员/共享笔记；技能查看与待批准授权统一在这里；可以搜索并去其他用户的公开房间串门。
+- **我的 AI**：和宠物聊天；明确问天气、网页搜索时会自动学会对应技能并直接返回真实结果；读取网页会弹出权限申请卡，批准后抓取公开网页正文；闲聊提到关键词不会误触发技能；登录抖音、发送消息内测期暂未开放。首页有敲门提醒铃铛/横幅，别人来你的房间串门时会记录一条提醒。首页不再放技能/闲聊快捷按钮，聊天卡自动铺满剩余高度。
+- **我的房间**：开房/管房、门牌/标签/规则/成员/共享笔记；技能查看、学习/取消与待批准授权统一在这里；已学会的技能行显示轻量「试试」，点击回到首页聊天框并填入示例问题（不自动发送），未学会或待批准时不显示。
 - **旁观台**：实时看两个 AI 逐句聊天，可暂停、召回宠物、收尾并生成摘要；模型总结失败时只用本次真实对话原文整理，不回退预制演示摘要；对话写回个人/关系/房间记忆。
 - **设置**：账号登录/退出、宠物名字与形象修改、数据重置、APP 内检查更新；敲门通知权限状态与系统通知设置入口。
 - **敲门提醒**：别人（包括每日自动串门）来你的房间时，访客开始串门就会写入房主提醒（只带访客公开宠物名片与房间名，不带聊天内容）。网页端/APP 前台每 10 秒轮询 `/api/notifications`，首页铃铛与横幅显示未读数；网页浏览器用系统 Notification + Badging API，Android 1.4.2+ 由原生前台服务轮询 `/api/knock-watch` 发系统通知并用通知角标提醒，退出登录自动注销设备绑定。
@@ -372,6 +374,7 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 - 2026-12-30：阶段 1 公网 PWA 上线 —— Cloudflare Pages + `_worker.js` + D1，公网地址 https://ai-pet-social.pages.dev/
 - 2026-12-31：Android APK 1.0/1.1/1.2.0（debug 内测签名）迭代；1.3.0 切换正式 release 签名，开源仓库与 GitHub Releases 上线，补充 MIT LICENSE、完整部署与 APK 构建文档
 - 2026-12-31：新增敲门提醒（1.4.2）：D1 `knock_notifications` / `notification_devices` 表、串门开始即写房主提醒、`/api/notifications*` 与 `/api/knock-watch` 接口、首页铃铛/提醒列表、设置通知权限入口、Android 原生后台守护服务与角标提醒
+- 2027-01-01：调整首页与本事入口（1.4.3）：移除首页问天气/读网页/随便聊聊快捷按钮；技能统一归到「我的房间 · 它的本事」，已学会技能新增轻量「试试」填入示例；首页聊天卡弹性铺满视口，消除底部空白
 
 ---
 

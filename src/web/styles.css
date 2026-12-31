@@ -153,6 +153,26 @@ html.native-app .web-download-entry { display: none !important; }
 .view::-webkit-scrollbar { display: none; }
 .view.active { display: block; animation: fadeUp 0.26s ease both; }
 
+/* 首页铺满剩余高度：聊天卡跟随视口伸展，底部只留出底栏间距，不留大片空白 */
+.view[data-view="home"].active {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 92px;
+}
+.view[data-view="home"] > * { flex: none; }
+.view[data-view="home"] .chat-card {
+  flex: 1 1 0;
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.view[data-view="home"] .chat-list {
+  flex: 1 1 0;
+  min-height: 56px;
+  max-height: none;
+}
+
 .page-head {
   display: flex;
   justify-content: space-between;
@@ -322,24 +342,6 @@ html.native-app .web-download-entry { display: none !important; }
   border-color: #fff;
   color: #5a476f;
 }
-
-/* ===== 快捷 chips ===== */
-.chips { display: flex; gap: 8px; overflow-x: auto; padding: 10px 2px 4px; scrollbar-width: none; }
-.chips::-webkit-scrollbar { display: none; }
-.chip {
-  flex: none;
-  border: 1px solid rgba(255, 255, 255, 0.95);
-  background: rgba(255, 255, 255, 0.7);
-  border-radius: 99px;
-  padding: 8px 12px;
-  font-size: 11.5px;
-  font-weight: 650;
-  color: #5f5273;
-  box-shadow: 0 5px 14px rgba(120, 90, 140, 0.08);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.chip:active { transform: scale(0.97); }
 
 /* ===== 卡片与聊天 ===== */
 .card {
@@ -616,7 +618,21 @@ html.native-app .web-download-entry { display: none !important; }
 .skill-row:first-child { border-top: 0; }
 .skill-ico { width: 28px; height: 28px; border-radius: 10px; display: grid; place-items: center; background: rgba(255, 255, 255, 0.85); font-size: 14px; flex: none; }
 .skill-row-info { flex: 1; min-width: 0; }
+.skill-name-line { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .skill-row-info b { display: block; font-size: 12px; font-weight: 700; }
+.skill-try {
+  border: 0;
+  background: transparent;
+  color: #9b7ec2;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  padding: 2px 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.skill-try:active { opacity: 0.6; }
 .skill-row-info small { display: block; font-size: 10.5px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .skill-state { font-family: inherit; font-size: 10px; font-weight: 700; line-height: 1.25; color: #8b7ca3; background: rgba(183, 164, 227, 0.14); padding: 4px 8px; border: 0; border-radius: 99px; white-space: nowrap; }
 .skill-state.core { color: #b16c58; background: #ffeadf; }

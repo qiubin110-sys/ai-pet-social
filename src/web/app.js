@@ -508,8 +508,6 @@
     };
     var input = $('#chatInput');
     if (input) input.placeholder = '跟 ' + o.name + ' 说点什么…';
-    var chip = $('#homeChips .chip');
-    if (chip) chip.setAttribute('data-chip', o.name + '，今天成都天气怎么样？');
     setText('#roomRulesOwner', o.name);
     setText('#roomSkillsTitle', o.name + '的本事');
     setText('#sheetTitle', '让 ' + o.name + ' 去串门');
@@ -866,6 +864,10 @@
       var has = installedIds.indexOf(s.id) >= 0;
       var pending = Boolean(s.pending);
       var busy = Boolean(skillActionBusy[s.id]);
+      var examplePrompt = s.examplePrompt || '';
+      var tryBtn = has && examplePrompt
+        ? '<button type="button" class="skill-try" data-skill-try="' + esc(s.id) + '" title="把示例填到聊天框" aria-label="试试' + esc(s.name) + '">试试 ›</button>'
+        : '';
       var stateText = has ? '已学会' : (pending ? '待批准' : '未学');
       var stateClass = 'skill-state toggle' + (has ? ' learned' : (pending ? ' pending' : ''));
       var actionAttr;
@@ -878,7 +880,7 @@
       }
       rows.push('<div class="skill-row">' +
         '<span class="skill-ico">' + esc(s.icon) + '</span>' +
-        '<div class="skill-row-info"><b>' + esc(s.name) + '</b><small>' +
+        '<div class="skill-row-info"><div class="skill-name-line"><b>' + esc(s.name) + '</b>' + tryBtn + '</div><small>' +
           esc(s.description) + ' · 权限：' + esc((s.permissions || []).join('、')) +
         '</small></div>' +
         '<button type="button" class="' + stateClass + '"' + actionAttr +
@@ -2021,6 +2023,24 @@
     });
   }
 
+  function useSkillExample(skillId) {
+    if (!state || !skillId) return;
+    var skill = (state.skillsCatalog || []).find(function (s) { return s.id === skillId; });
+    if (!skill || !skill.examplePrompt) return;
+    setView('home');
+    var homeView = $('.view[data-view="home"]');
+    if (homeView) homeView.scrollTop = 0;
+    var input = $('#chatInput');
+    if (!input) return;
+    input.value = skill.examplePrompt;
+    input.disabled = false;
+    input.focus();
+    try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) {}
+    if (typeof input.scrollIntoView === 'function') {
+      input.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }
+
   function learnSkill(skillId) {
     if (!skillId || skillActionBusy[skillId]) return;
     skillActionBusy[skillId] = true;
@@ -3053,10 +3073,9 @@
         return;
       }
 
-      var chip = target.closest('[data-chip]');
-      if (chip) {
-        submitChat(chip.getAttribute('data-chip'));
-        setView('home');
+      var trySkillBtn = target.closest('[data-skill-try]');
+      if (trySkillBtn) {
+        useSkillExample(trySkillBtn.getAttribute('data-skill-try'));
         return;
       }
 

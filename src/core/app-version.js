@@ -1,8 +1,8 @@
 /** 应用版本信息：APP 内“检查更新”以此为准，发布新 APK 时与 android/app/build.gradle 同步递增。 */
 export const APP_VERSION = {
-  versionCode: 7,
-  versionName: '1.4.2',
-  releasedAt: '2026-12-31',
-  notes: '1.4.2 敲门提醒：别人来你的房间串门时，会在通知栏和 App 图标上提醒你；首页新增敲门提醒入口与列表，可在设置里查看通知权限。',
+  versionCode: 8,
+  versionName: '1.4.3',
+  releasedAt: '2027-01-01',
+  notes: '1.4.3 首页与本事整理：移除首页问天气、读网页、随便聊聊快捷按钮，技能统一放到「我的房间 · 它的本事」；已学会的技能点「试试」会把示例填进聊天框；首页聊天框自动铺满剩余高度，底部不再留下空白。',
   apkPath: '/download/ai-pet-social.apk',
 };

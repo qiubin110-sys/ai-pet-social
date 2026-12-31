@@ -258,8 +258,8 @@ test('跨用户串门 + 设置 + 版本接口：B 能搜到并访问 A 的公开
     // 版本接口公开可访问
     const version = await api(srv.base, '/api/app/version');
     assert.equal(version.res.status, 200);
-    assert.equal(version.data.versionName, '1.4.2');
-    assert.equal(version.data.versionCode, 7);
+    assert.equal(version.data.versionName, '1.4.3');
+    assert.equal(version.data.versionCode, 8);
     assert.ok(version.data.apkUrl.includes('ai-pet-social.apk'));
   } finally {
     await srv.close().catch(() => {});

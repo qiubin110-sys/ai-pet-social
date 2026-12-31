@@ -215,3 +215,37 @@ test('前端技能行与 Worker 路由都包含学习/取消入口', () => {
   assert.match(html, /点右侧状态标签可以学会或取消/);
   assert.match(worker, /\/api\\\/skills\\\/\(\[\^\/\]\+\)\\\/\(learn\|revoke\)/);
 });
+
+test('首页不展示技能和闲聊快捷按钮，已学会技能在「它的本事」里提供试试入口', () => {
+  const root = process.cwd();
+  const web = fs.readFileSync(path.join(root, 'src/web/app.js'), 'utf8');
+  const css = fs.readFileSync(path.join(root, 'src/web/styles.css'), 'utf8');
+  const html = fs.readFileSync(path.join(root, 'src/web/index.html'), 'utf8');
+  const skills = fs.readFileSync(path.join(root, 'src/core/skills.js'), 'utf8');
+
+  // 首页不再出现问天气/读网页/随便聊聊快捷气泡，相关旧逻辑清理干净
+  assert.doesNotMatch(html, /homeChips|data-chip|问天气（自动学）|读网页（要批准）|随便聊聊/);
+  assert.doesNotMatch(web, /homeChips|data-chip/);
+  assert.doesNotMatch(css, /\.chips\b|\.chip\b/);
+
+  // 技能目录带示例问题；房间技能行只在已学会时出现轻量「试试」文字入口，不自动发送
+  assert.match(skills, /examplePrompt: '今天成都天气怎么样？'/);
+  assert.match(skills, /examplePrompt: '帮我搜索一下：'/);
+  assert.match(skills, /examplePrompt: '帮我读一下这个网页：'/);
+  assert.match(web, /data-skill-try/);
+  assert.match(web, /var tryBtn = has && examplePrompt/);
+  assert.match(css, /\.skill-try\s*\{/);
+  const tryStart = web.indexOf('function useSkillExample(skillId) {');
+  const tryEnd = web.indexOf('function learnSkill(skillId) {', tryStart);
+  const tryBody = web.slice(tryStart, tryEnd);
+  assert.ok(tryStart >= 0 && tryEnd > tryStart);
+  assert.ok(tryBody.includes("setView('home')"));
+  assert.ok(tryBody.includes('input.value = skill.examplePrompt'));
+  assert.ok(tryBody.includes('input.focus()'));
+  assert.ok(!tryBody.includes('submitChat'), '试试入口只填入示例，不自动发送');
+
+  // 首页改为纵向弹性布局，聊天卡吃掉剩余高度且底部仅留底栏间距
+  assert.match(css, /\.view\[data-view="home"\]\.active\s*\{[^}]*display: flex;[^}]*padding-bottom: 92px;/);
+  assert.match(css, /\.view\[data-view="home"\] \.chat-card\s*\{[^}]*flex: 1 1 0;/);
+  assert.match(css, /\.view\[data-view="home"\] \.chat-list\s*\{[^}]*flex: 1 1 0;[^}]*max-height: none;/);
+});

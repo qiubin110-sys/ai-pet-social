@@ -33,6 +33,7 @@ export const SKILL_CATALOG = [
     readonly: true,
     cost: '免费',
     autoApprove: true,
+    examplePrompt: '今天成都天气怎么样？',
   },
   {
     id: 'web.search',
@@ -45,6 +46,7 @@ export const SKILL_CATALOG = [
     readonly: true,
     cost: '免费',
     autoApprove: true,
+    examplePrompt: '帮我搜索一下：',
   },
   {
     id: 'web.browse',
@@ -57,6 +59,7 @@ export const SKILL_CATALOG = [
     readonly: true,
     cost: '免费',
     autoApprove: false,
+    examplePrompt: '帮我读一下这个网页：',
   },
 ];
 
