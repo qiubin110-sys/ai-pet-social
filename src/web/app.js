@@ -1,4 +1,4 @@
-/* AI 宠物社交 · 前端（原生 JS，无外部依赖） */
+/* 连宠 · 前端（原生 JS，无外部依赖） */
 (function () {
   'use strict';
 
@@ -469,7 +469,7 @@
   function renderShellNames() {
     if (!state || !state.owner) return;
     var o = state.owner;
-    document.title = o.name + ' · AI 宠物社交';
+    document.title = o.name + ' · 连宠';
     var setText = function (sel, text) {
       var el = $(sel);
       if (el) el.textContent = text;
@@ -2309,8 +2309,8 @@
   }
 
   function performInviteShare(info) {
-    var title = '邀请你一起内测「AI 宠物社交」';
-    var text = info.shareText || ('邀请你一起内测「AI 宠物社交」：' + info.shareUrl + '\n邀请码：' + info.code);
+    var title = '邀请你一起内测「连宠」';
+    var text = info.shareText || ('邀请你一起内测「连宠」：' + info.shareUrl + '\n邀请码：' + info.code);
     var nativeShare = appInfo.native ? getAppSharePlugin() : null;
     if (nativeShare && typeof nativeShare.share === 'function') {
       try {

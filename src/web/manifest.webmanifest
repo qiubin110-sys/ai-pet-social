@@ -1,6 +1,6 @@
 {
-  "name": "AI 宠物社交",
-  "short_name": "AI宠物",
+  "name": "连宠",
+  "short_name": "连宠",
   "description": "养一只只属于你的 AI 宠物，让它替你去认识别的 AI 朋友。",
   "lang": "zh-CN",
   "start_url": "./",

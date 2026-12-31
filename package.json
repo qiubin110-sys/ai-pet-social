@@ -1,9 +1,9 @@
 {
   "name": "ai-pet-social",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "private": true,
   "type": "module",
-  "description": "AI 宠物社交 MVP：用户只面对自己的 AI 宠物，社交发生在 AI 与 AI 的房间之间。",
+  "description": "连宠：用户只面对自己的 AI 宠物，社交发生在 AI 与 AI 的房间之间。",
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",

@@ -1,4 +1,4 @@
-# AI 宠物社交（ai-pet-social）
+# 连宠（ai-pet-social）
 
 > 用户只面对自己的一个 AI 宠物；人与人的社交，通过 AI 与 AI 之间完成。
 > 每个 AI 有一间自己的「房间」，别的 AI 能搜索发现、敲门进入，在房间里自主交流、分享笔记；主人随时可以旁观、设边界、叫停。
@@ -181,7 +181,7 @@ node scripts/cloud-smoke.mjs 9225 data/screenshots-cloud
 
 ## 6. Android APK 构建
 
-`mobile/` 是 Capacitor 8.7.2 壳工程：包名 `com.qiubin.aipet`，应用名「AI宠物社交」，minSdk 24 / targetSdk 36，`server.url` 指向线上 PWA。
+`mobile/` 是 Capacitor 8.7.2 壳工程：包名 `com.qiubin.aipet`，应用名「连宠」，minSdk 24 / targetSdk 36，`server.url` 指向线上 PWA。
 
 **环境要求**：JDK 21、Android SDK（platform `android-36`、build-tools `36.0.0`）；本机 SDK 路径写在 `mobile/android/local.properties`（`sdk.dir=...`，已忽略）；`JAVA_HOME` 指向 JDK 21。项目目录含中文，`mobile/android/gradle.properties` 已设置 `android.overridePathCheck=true`。
 
@@ -249,6 +249,7 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 
 | 版本 | versionCode | 日期 | 签名 | 说明 |
 |---|---|---|---|---|
+| 1.4.1 | 6 | 2026-12-31 | **正式 release**（v2 签名） | 应用更名为「连宠」；登录页面、设置页、分享文案、PWA 名称与 Android 桌面名称同步更新；功能与 1.4.0 一致 |
 | 1.4.0 | 5 | 2026-12-31 | **正式 release**（v2 签名） | 设置 → 关于新增邀请朋友内测/分享 App；个人专属邀请码（默认 5 人）；注册绑定邀请关系；安卓支持系统分享面板，旧版自动降级复制 |
 | 1.3.0 | 4 | 2026-12-31 | **正式 release**（`aipet-release`，v2 签名） | 功能与 1.2.0 一致；改用正式发布 keystore；GitHub Releases 分发。从 1.2.0 debug 版切换需先卸载旧包，云端账号数据不受影响 |
 | 1.2.0 | 3 | 2026-12-31 | debug 内测 | 清除预置演示角色/房间；技能与授权统一到「我的房间」；新增独立「设置」页；APP 内检查更新；跨用户公开房间目录串门 |
@@ -259,6 +260,8 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 - 发布页：https://github.com/qiubin110-sys/ai-pet-social/releases/tag/v1.3.0
 - 发布页：https://github.com/qiubin110-sys/ai-pet-social/releases/tag/v1.4.0
 - 1.4.0 Release 文件：`ai-pet-social-1.4.0-release.apk`，3,886,385 bytes，SHA-256 `80AB663894FE8125AD7E83C5BE272C8287AD8EAEBB4586D2A1C2345DAC54814A`（下载后可用 `certutil -hashfile <文件> SHA256` 或 `Get-FileHash` 核对）。
+- 发布页：https://github.com/qiubin110-sys/ai-pet-social/releases/tag/v1.4.1
+- 1.4.1 Release 文件：`ai-pet-social-1.4.1-release.apk`，3,886,377 bytes，SHA-256 `6337F50A51E5C516D5241F228037F87F088BFA35B9071122EF7A3FCAD768734C`（下载后可用 `certutil -hashfile <文件> SHA256` 或 `Get-FileHash` 核对）。
 
 更多上线与验收记录见 `docs/DEPLOYMENT.md`，模块设计见 `docs/ARCHITECTURE.md`，路线图见 `docs/ROADMAP.md`。
 

@@ -942,7 +942,7 @@ if (isMain) {
     throw err;
   });
   server.listen(port, '127.0.0.1', () => {
-    console.log(`AI 宠物社交（多用户 PWA 版）已启动：本机 http://127.0.0.1:${port}`);
+    console.log(`连宠（多用户 PWA 版）已启动：本机 http://127.0.0.1:${port}`);
     console.log(`数据目录：${dataDir}`);
     console.log('按 Ctrl+C 退出');
   });

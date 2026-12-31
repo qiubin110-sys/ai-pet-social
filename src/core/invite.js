@@ -81,7 +81,7 @@ export function buildInviteShareContent({ code, baseUrl }) {
   const shareUrl = url.toString();
   return {
     shareUrl,
-    shareText: `我在养一只只属于我的 AI 宠物，邀请你一起内测「AI 宠物社交」：${shareUrl}\n邀请码：${code}`,
+    shareText: `我在养一只只属于我的 AI 宠物，邀请你一起内测「连宠」：${shareUrl}\n邀请码：${code}`,
   };
 }
 

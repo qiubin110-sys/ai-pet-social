@@ -1,6 +1,6 @@
 {
   "appId": "com.qiubin.aipet",
-  "appName": "AI宠物社交",
+  "appName": "连宠",
   "webDir": "www",
   "server": {
     "url": "https://ai-pet-social.pages.dev/",

@@ -1,4 +1,4 @@
--- AI 宠物社交 · Cloudflare D1（SQLite）最小数据结构
+-- 连宠 · Cloudflare D1（SQLite）最小数据结构
 -- 阶段 1 目标：先把多用户账号、会话和每用户独立状态落到 D1；MVP 状态整体存 state_json，后续再按需拆表。
 -- 应用方式（部署阶段执行）：
 --   npx wrangler d1 execute ai-pet-social --file=db/schema.sql

@@ -17,7 +17,7 @@ Public Pages 构建脚本会把 `src/web/` 整体复制到 `dist-pages/`，因�
 
 要求：
 
-- 四个页面均为中文、移动端适配、无外部依赖；顶部保留“返回 AI 宠物社交”链接。
+- 四个页面均为中文、移动端适配、无外部依赖；顶部保留“返回连宠”链接。
 - 发布前替换所有 `【运营者姓名或名称】`、`【联系邮箱】`、`【生效日期】`、模型备案号、ICP/APP 备案号等占位符。
 - 页面顶部显示更新日期/生效日期；打印/保存友好。
 - 若后续采用飞书/豆包文档承载，则需保证公网可访问 HTTPS 链接且不要求登录；**国内应用商店通常要求独立 HTTPS 隐私政策网址**。
@@ -170,10 +170,10 @@ Public Pages 构建脚本会把 `src/web/` 整体复制到 `dist-pages/`，因�
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AI 宠物社交 · 合规与帮助</title>
+  <title>连宠 · 合规与帮助</title>
 </head>
 <body>
-  <h1>AI 宠物社交 · 合规与帮助</h1>
+  <h1>连宠 · 合规与帮助</h1>
   <p>运营者：【运营者姓名或名称】 · 联系邮箱：【联系邮箱】</p>
   <ul>
     <li><a href="/legal/privacy.html">隐私政策</a></li>
@@ -182,7 +182,7 @@ Public Pages 构建脚本会把 `src/web/` 整体复制到 `dist-pages/`，因�
     <li><a href="/legal/minors.html">未成年人使用提示</a></li>
   </ul>
   <p>当前为邀请制内测，仅面向年满 18 周岁用户。</p>
-  <p><a href="/">返回 AI 宠物社交</a></p>
+  <p><a href="/">返回连宠</a></p>
 </body>
 </html>
 ```

@@ -66,7 +66,35 @@ test('启动回归：首屏 booting 隐藏占位页，state 渲染完成前不�
   const finishBody = sliceBetween(appJs, 'function finishOnboarding() {', 'function renderTabs() {');
   assert.ok(finishBody.indexOf('applySnapshot(res.state);') < finishBody.indexOf('showSessionAfterRender();'));
 
-  // 启动壳缓存升级到 v4
-  assert.ok(swJs.includes("const CACHE_NAME = 'ai-pet-social-v4';"));
-  assert.ok(!swJs.includes("const CACHE_NAME = 'ai-pet-social-v3';"));
+  // 启动壳缓存升级到 v5
+  assert.ok(swJs.includes("const CACHE_NAME = 'lianchong-v5';"));
+  assert.ok(!swJs.includes("const CACHE_NAME = 'ai-pet-social-v4';"));
+});
+
+test('品牌一致：应用名统一为「连宠」', () => {
+  const root = process.cwd();
+  const html = fs.readFileSync(path.join(root, 'src/web/index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.join(root, 'src/web/app.js'), 'utf8');
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'src/web/manifest.webmanifest'), 'utf8'));
+  const inviteJs = fs.readFileSync(path.join(root, 'src/core/invite.js'), 'utf8');
+  const capacitor = JSON.parse(fs.readFileSync(path.join(root, 'mobile/capacitor.config.json'), 'utf8'));
+  const strings = fs.readFileSync(path.join(root, 'mobile/android/app/src/main/res/values/strings.xml'), 'utf8');
+  const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+
+  assert.match(html, /<title>连宠<\/title>/);
+  assert.match(html, /<h1>连宠<\/h1>/);
+  assert.ok(html.includes('<b>连宠</b>'));
+  assert.ok(html.includes('content="连宠"'));
+  assert.ok(appJs.includes("document.title = o.name + ' · 连宠';"));
+  assert.ok(appJs.includes('邀请你一起内测「连宠」'));
+  assert.equal(manifest.name, '连宠');
+  assert.equal(manifest.short_name, '连宠');
+  assert.ok(inviteJs.includes('邀请你一起内测「连宠」'));
+  assert.equal(capacitor.appName, '连宠');
+  assert.match(strings, /<string name="app_name">连宠<\/string>/);
+  assert.match(strings, /<string name="title_activity_main">连宠<\/string>/);
+  assert.equal(packageJson.version, '1.4.1');
+  assert.ok(!html.includes('AI 宠物社交'));
+  assert.ok(!appJs.includes('AI 宠物社交'));
+  assert.ok(!strings.includes('AI宠物社交'));
 });
