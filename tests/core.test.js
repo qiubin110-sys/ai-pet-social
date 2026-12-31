@@ -104,21 +104,82 @@ test('主人对话：记忆落库，能力缺口 → 自动安装低风险技能
   assert.match(hello.reply, /嗨|在呢/);
   assert.ok(app.snapshot().owner.memoryCount > before);
 
-  // 第一次问天气：不会 → 自动装官方只读技能
+  // 第一次明确问天气：不会 → 自动装官方只读技能，并顺手把这次问题答完
   const first = await app.chat('小雾，今天成都天气怎么样？');
   assert.ok(first.proposal);
   assert.equal(first.proposal.skillId, 'weather.lookup');
   assert.equal(first.proposal.status, 'approved');
   assert.ok(first.learnedSkill);
+  assert.ok(first.usedSkill);
   assert.match(first.reply, /查天气/);
-  assert.ok(app.snapshot().owner.skills.some((s) => s.id === 'weather.lookup'));
+  assert.match(first.reply, /成都/);
 
-  // 第二次问天气：已经会了，直接调用
-  const second = await app.chat('成都天气怎么样？');
+  // 第二次明确问天气：直接回答结果，不再反复说「我学会了」
+  const second = await app.chat('北京天气怎么样？');
   assert.ok(second.usedSkill);
-  assert.match(second.reply, /我学会了「查天气」/);
-  assert.match(second.reply, /成都/);
+  assert.equal(second.learnedSkill, undefined);
+  assert.doesNotMatch(second.reply, /我学会了/);
+  assert.match(second.reply, /北京/);
   assert.ok(app.journal.events.some((e) => e.type === 'skill.used'));
+});
+
+test('能力缺口只在明确请求时触发：闲聊里提到天气、网页、抖音等不会自动学技能或抢答', async () => {
+  const app = newApp();
+
+  for (const text of [
+    '今天天气真好呀',
+    '外面下雨了，心情有点差',
+    '我今天看到一个网页挺有意思的',
+    '我打开了一个网页',
+    '我搜索了一下记忆，你叫团子',
+    '我平时不玩抖音',
+    '他发给我的微信我还没回',
+  ]) {
+    const res = await app.chat(text);
+    assert.equal(res.proposal, undefined, `不应因闲聊触发技能申请：${text}`);
+    assert.equal(res.learnedSkill, undefined, `不应因闲聊自动学技能：${text}`);
+    assert.equal(res.usedSkill, undefined, `不应因闲聊调用技能：${text}`);
+  }
+  assert.ok(!app.snapshot().owner.skills.some((s) => s.id === 'weather.lookup'));
+  assert.ok(!app.snapshot().owner.skills.some((s) => s.id === 'web.search'));
+
+  // 学会之后，闲聊里提到天气仍走正常聊天，不抢答成天气播报
+  app.learnSkill('weather.lookup');
+  const usedBefore = app.journal.events.filter((e) => e.type === 'skill.used').length;
+  const casual = await app.chat('今天天气不错，想出去走走');
+  assert.equal(casual.usedSkill, undefined);
+  assert.ok(!/演示数据/.test(casual.reply));
+  assert.equal(app.journal.events.filter((e) => e.type === 'skill.used').length, usedBefore);
+
+  // 明确问天气时才调用
+  const explicit = await app.chat('今天成都天气怎么样？');
+  assert.equal(explicit.usedSkill.id, 'weather.lookup');
+  assert.match(explicit.reply, /成都/);
+  assert.match(explicit.reply, /演示数据/);
+});
+
+test('技能请求句覆盖其他能力：只有明确请求才申请，自动学习的低风险技能会直接给出结果', async () => {
+  const app = newApp();
+
+  const search = await app.chat('小雾，帮我搜索一下成都美食');
+  assert.equal(search.proposal.skillId, 'web.search');
+  assert.equal(search.proposal.status, 'approved');
+  assert.ok(search.learnedSkill);
+  assert.ok(search.usedSkill);
+  assert.match(search.reply, /成都美食/);
+
+  const browse = await app.chat('帮我打开这个网页看看');
+  assert.equal(browse.proposal.skillId, 'web.browse');
+  assert.equal(browse.proposal.status, 'pending');
+  assert.match(browse.reply, /需要你同意/);
+
+  const douyin = await app.chat('你能登录我的抖音吗');
+  assert.equal(douyin.proposal.skillId, 'douyin.login');
+  assert.equal(douyin.proposal.status, 'pending');
+
+  const send = await app.chat('帮我给妈妈发消息说我晚点回');
+  assert.equal(send.proposal.skillId, 'message.send');
+  assert.equal(send.proposal.status, 'pending');
 });
 
 test('能力申请：中风险技能需要主人批准，拒绝后不会安装', async () => {

@@ -85,13 +85,50 @@ export const SKILL_CATALOG = [
   },
 ];
 
-/** 能力缺口线索：主人提到这些事时，小雾会意识到"我还不会"。 */
+/**
+ * 能力缺口线索：只有主人在明确请求某件事时才触发，不能因为闲聊里出现关键词就学技能或抢答。
+ * 同一组 patterns 同时用于「还没学时发现缺口」和「已经学会时执行技能」。
+ */
 export const CAPABILITY_HINTS = [
-  { skillId: 'weather.lookup', patterns: [/天气/, /气温/, /下雨/, /穿什么/] },
-  { skillId: 'web.browse', patterns: [/网页/, /网址/, /打开链接/, /链接内容/] },
-  { skillId: 'web.search', patterns: [/搜索/, /搜一下/, /查一下资料/, /上网查/] },
-  { skillId: 'douyin.login', patterns: [/抖音/, /登录.*账号/, /刷视频/] },
-  { skillId: 'message.send', patterns: [/帮我发消息/, /发给.*微信/, /替我回复/] },
+  {
+    skillId: 'weather.lookup',
+    patterns: [
+      /(?:查|查一下|查查|看看|看一下|问一下|告诉我|帮我查|帮我看看)[^。！？\n]{0,8}(?:天气|气温|下不下雨|下不下雪)/,
+      /(?:天气|气温)(?:怎么样|如何|咋样|多少度|多少|冷不冷|热不热)/,
+      /(?:今天|明天|后天|现在|明早|今晚|周末)[^。！？\n]{0,10}(?:会|要|可能)?下(?:雨|雪)(?:吗|嘛|不|么)/,
+      /(?:今天|明天|后天|现在|出门)[^。！？\n]{0,8}(?:要不要带伞|需要带伞|要带伞吗)/,
+    ],
+  },
+  {
+    skillId: 'web.browse',
+    patterns: [
+      /(?:帮我|替我|请|你帮我|能不能|可以|麻烦你?)[^。！？\n]{0,10}(?:打开|读取|读一下|读读|看看|看一下)[^。！？\n]{0,12}(?:网页|网址|链接|页面)/,
+      /(?:帮我|替我)[^。！？\n]{0,10}(?:网页|网址|链接|页面)[^。！？\n]{0,6}(?:打开|读取|读一下|读读|看看|看一下)/,
+      /(?:^|[，,。！!？?:：\s])(?:打开|读取|读一下|读读|看看|看一下)[^。！？\n]{0,12}(?:网页|网址|链接|页面)/,
+      /(?:网页|网址|链接|页面)[^。！？\n]{0,5}(?:写了什么|说了什么|讲了什么|是什么内容|内容是什么)/,
+    ],
+  },
+  {
+    skillId: 'web.search',
+    patterns: [
+      /(?:^|[，,。！!？?:：\s])(?:请|帮我|替我|给我|你帮我|你|能不能|可以|麻烦你?)?(?:上网|联网)?(?:搜索|搜一下|搜搜|查一下资料|查查资料|查资料|上网查)/,
+      /(?:我想|我要|想要|想让你)(?:上网|联网)?(?:搜索|搜一下|查一下资料|查资料)/,
+    ],
+  },
+  {
+    skillId: 'douyin.login',
+    patterns: [
+      /(?:帮我|替我|你能不能|你能|可以|能不能|想让你)[^。！？\n]{0,8}(?:登录|登陆|授权)[^。！？\n]{0,12}抖音/,
+      /抖音[^。！？\n]{0,10}(?:登录|登陆|授权)[^。！？\n]{0,4}(?:吗|嘛|么|可以|一下)/,
+    ],
+  },
+  {
+    skillId: 'message.send',
+    patterns: [
+      /(?:帮我|替我|你帮我|能不能|可以|麻烦你?)[^。！？\n]{0,10}(?:发.{0,2}消息|发.{0,2}微信|回消息|回微信|回复(?:他|她|他们|对方|一下)?)/,
+      /(?:帮我|替我)给[^。！？\n]{1,10}(?:发|回)(?:个|一条)?(?:消息|微信)/,
+    ],
+  },
 ];
 
 const CITY_WEATHER = {
@@ -132,27 +169,38 @@ export class SkillService {
     return (agent.skills || []).includes(skillId);
   }
 
-  /** 这句话对应的技能，小雾已经会了的话返回该技能。 */
+  /** 去掉句首称呼（例如「小雾，」），避免因为称呼把请求句判漏。 */
+  _matchText(agent, text) {
+    const raw = String(text || '').trim();
+    const name = String(agent?.name || '').trim();
+    if (!name) return raw;
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return raw.replace(new RegExp(`^${escaped}[，,：:\\s]*`), '');
+  }
+
+  /** 这句话是在明确请求某项已安装的技能时，返回该技能。 */
   matchInstalled(agent, text) {
+    const input = this._matchText(agent, text);
     for (const hint of CAPABILITY_HINTS) {
       if (!this.has(agent, hint.skillId)) continue;
-      if (hint.patterns.some((p) => p.test(text))) return this.getSkill(hint.skillId);
+      if (hint.patterns.some((p) => p.test(input))) return this.getSkill(hint.skillId);
     }
     return null;
   }
 
-  /** 识别"这句话里有没有我做不到的事"，有就返回需要学的技能。 */
+  /** 识别这句话是否在明确请求某件我还不会的事；闲聊里提到关键词不算。 */
   findGap(agent, text) {
+    const input = this._matchText(agent, text);
     for (const hint of CAPABILITY_HINTS) {
       if (this.has(agent, hint.skillId)) continue;
-      const matched = hint.patterns.find((p) => p.test(text));
+      const matched = hint.patterns.find((p) => p.test(input));
       if (!matched) continue;
       const pending = this.proposals.some(
         (p) => p.agentId === agent.id && p.skillId === hint.skillId && p.status === 'pending',
       );
       if (pending) continue;
       const skill = this.getSkill(hint.skillId);
-      if (skill) return { skill, matchedText: text.match(matched)?.[0] || '' };
+      if (skill) return { skill, matchedText: input.match(matched)?.[0] || '' };
     }
     return null;
   }
@@ -322,10 +370,14 @@ export class SkillService {
     }
     let text = '';
     if (skillId === 'weather.lookup') {
-      const city = Object.keys(CITY_WEATHER).find((c) => input.includes(c)) || '成都';
-      text = `${city}今天${CITY_WEATHER[city]}。（演示数据）`;
+      const city = Object.keys(CITY_WEATHER).find((c) => input.includes(c));
+      text = city
+        ? `${city}今天${CITY_WEATHER[city]}。（演示数据）`
+        : '我目前只有成都、北京、上海、深圳、广州这几个城市的演示天气数据，真实天气接口还没接入。你可以告诉我这几个城市之一。';
     } else if (skillId === 'web.search') {
-      const query = input.replace(/.*(搜索|搜一下|查一下资料|上网查)/, '').trim() || input;
+      const query = input
+        .replace(/.*(?:搜索|搜一下|搜搜|查一下资料|查查资料|查资料|上网查)(?:一下|下)?[：:，,\s]*/, '')
+        .trim() || input;
       text = `我搜了「${query}」：公开结果里提到几个相关页面，我先记下最有用的一条。（演示数据，真实版会接搜索引擎 MCP）`;
     } else if (skillId === 'web.browse') {
       text = '我把那个网页的正文读完了：内容是一篇关于慢生活和 AI 社交的介绍。（演示数据，真实版会接网页读取 MCP）';

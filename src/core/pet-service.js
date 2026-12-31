@@ -73,8 +73,10 @@ export class PetService {
       const reason = `主人提到「${gap.matchedText || gap.skill.name}」，我还不会。`;
       const proposal = this.skills.requestSkill(agent, gap.skill.id, reason);
       if (proposal && proposal.status === 'approved') {
-        const reply = `我还不会「${gap.skill.name}」，不过刚才在技能商店找到了它（只读权限），我已经自己装好啦。要我现在帮你试试吗？`;
-        return this._reply(agent, reply, { learnedSkill: gap.skill, proposal });
+        // 低风险技能自动学会后直接把这一问答完，不要只回报「学会了」让主人再问一遍
+        const result = this.skills.execute(agent, gap.skill.id, clean);
+        const reply = `我顺手学会了「${gap.skill.name}」，先帮你用了一下：${result.text}`;
+        return this._reply(agent, reply, { learnedSkill: gap.skill, usedSkill: gap.skill, proposal });
       }
       if (proposal) {
         const reply = `我还不会「${gap.skill.name}」。我在技能商店看到了它，需要你同意（权限：${gap.skill.permissions.join('、')}）。要让我学吗？`;
@@ -82,12 +84,11 @@ export class PetService {
       }
     }
 
-    // 2. 已经学会的技能：直接使用
+    // 2. 已经学会的技能：只在主人明确请求时使用，直接回答结果，不反复播报「我学会了」
     const installed = skipSkills ? null : this.skills.matchInstalled(agent, clean);
     if (installed) {
       const result = this.skills.execute(agent, installed.id, clean);
-      const reply = `我学会了「${installed.name}」，刚帮你试了一下：${result.text}`;
-      return this._reply(agent, reply, { usedSkill: installed });
+      return this._reply(agent, result.text, { usedSkill: installed });
     }
 
     // 3. 普通聊天：交给模型（MVP 默认是离线演示引擎）
