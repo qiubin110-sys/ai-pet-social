@@ -10,6 +10,14 @@ import { searchDirectory, extractHostRoom, parseStateRecord } from './core/room-
 import { newId } from './core/ids.js';
 import { listPublicVisits, publicVisit, stateWithVisits, writeVisitReceipts } from './core/visit-receipts.js';
 import {
+  countUnreadKnockNotifications,
+  isValidDeviceToken,
+  listPublicKnockNotifications,
+  normalizeDevicePlatform,
+  notifyHostKnock,
+  publicKnockNotification,
+} from './core/knock-notifications.js';
+import {
   buildDailyCandidates,
   buildHomeDaily,
   buildVisitedDaily,
@@ -239,6 +247,16 @@ export function createServer({
     const startSeq = app.journal.seq;
     try {
       app.upsertRemoteRoom({ hostUserId: choose.userId, hostAgent: host.hostAgent, hostRoom: host.hostRoom });
+      const visitId = newId('v');
+      await notifyHostKnock(userStore, {
+        visitId,
+        hostUserId: choose.userId,
+        visitorUserId: userId,
+        visitorAgent: app.agents.get(app.ownerAgentId),
+        roomId: choose.roomId,
+        roomName: host.hostRoom.name || choose.roomName,
+        createdAt: new Date(nowMs()).toISOString(),
+      });
       const result = await app.visit(choose.roomId, app.ownerAgentId);
       let dailyTimer = null;
       const outcome = await Promise.race([
@@ -261,7 +279,7 @@ export function createServer({
       app.setDaily(daily);
       try {
         await writeVisitReceipts(userStore, {
-          visitId: newId('v'),
+          visitId,
           hostUserId: choose.userId,
           visitorUserId: userId,
           hostAgent: host.hostAgent,
@@ -481,6 +499,21 @@ export function createServer({
         return json(res, 200, { ok: true });
       }
 
+      // 原生 App 后台轮询敲门提醒（设备 token 绑定，不走登录 Cookie）
+      if (pathname === '/api/knock-watch' && req.method === 'POST') {
+        const body = await readJson(req, 16 * 1024);
+        const rawToken = typeof body.token === 'string' ? body.token.trim() : '';
+        if (!isValidDeviceToken(rawToken)) return json(res, 401, { error: '设备未绑定' });
+        const tokenHash = await hashToken(rawToken);
+        const device = await userStore.findNotificationDevice(tokenHash);
+        if (!device) return json(res, 401, { error: '设备未绑定' });
+        await userStore.touchNotificationDevice(tokenHash).catch(() => {});
+        const rows = await userStore.listUnreadKnockNotifications(device.userId, 10).catch(() => []);
+        const items = (Array.isArray(rows) ? rows : []).map(publicKnockNotification).filter(Boolean);
+        const unread = await countUnreadKnockNotifications(userStore, device.userId);
+        return json(res, 200, { ok: true, unread, items });
+      }
+
       // ---------- 以下 API 均需登录 ----------
       if (pathname.startsWith('/api/')) {
         const auth = await currentAuth(req);
@@ -506,6 +539,42 @@ export function createServer({
             if (!set.size) sseClients.delete(auth.user.id);
           });
           return;
+        }
+
+        if (pathname === '/api/notifications' && req.method === 'GET') {
+          const limit = Math.max(1, Math.min(30, Number(url.searchParams.get('limit') || 20) || 20));
+          const items = await listPublicKnockNotifications(userStore, auth.user.id, limit);
+          const unread = await countUnreadKnockNotifications(userStore, auth.user.id);
+          return json(res, 200, { ok: true, unread, items });
+        }
+
+        if (pathname === '/api/notifications/read' && req.method === 'POST') {
+          const body = await readJson(req, 16 * 1024);
+          const ids = Array.isArray(body.ids) ? body.ids : null;
+          const unread = await userStore.markKnockNotificationsRead(auth.user.id, ids);
+          return json(res, 200, { ok: true, unread });
+        }
+
+        if (pathname === '/api/notifications/device' && req.method === 'POST') {
+          const body = await readJson(req, 16 * 1024);
+          const rawToken = typeof body.token === 'string' ? body.token.trim() : '';
+          if (!isValidDeviceToken(rawToken)) return json(res, 400, { error: '设备标识不正确' });
+          const tokenHash = await hashToken(rawToken);
+          await userStore.upsertNotificationDevice({
+            tokenHash,
+            userId: auth.user.id,
+            platform: normalizeDevicePlatform(body.platform),
+          });
+          return json(res, 200, { ok: true });
+        }
+
+        if (pathname === '/api/notifications/device/revoke' && req.method === 'POST') {
+          const body = await readJson(req, 16 * 1024);
+          const rawToken = typeof body.token === 'string' ? body.token.trim() : '';
+          if (isValidDeviceToken(rawToken)) {
+            await userStore.revokeNotificationDevice(await hashToken(rawToken), auth.user.id);
+          }
+          return json(res, 200, { ok: true });
         }
 
         if (pathname === '/api/invite/me' && req.method === 'GET') {
@@ -750,6 +819,16 @@ export function createServer({
           }
           await limit(req, [['visitUser', auth.user.id], ['visitIp', 'ip']]);
           app.upsertRemoteRoom({ hostUserId: parsed[1], hostAgent: host.hostAgent, hostRoom: host.hostRoom });
+          const visitId = newId('v');
+          await notifyHostKnock(userStore, {
+            visitId,
+            hostUserId: parsed[1],
+            visitorUserId: auth.user.id,
+            visitorAgent: app.agents.get(app.ownerAgentId),
+            roomId,
+            roomName: host.hostRoom.name || '',
+            createdAt: new Date(nowMs()).toISOString(),
+          });
           const startSeq = app.journal.seq;
           const result = await app.visit(roomId, app.ownerAgentId);
           // 串门请求立即返回，前端通过事件旁观直播；串门结束时异步写回执（失败不影响主流程）
@@ -759,7 +838,7 @@ export function createServer({
                 const summary = app.engine.latestSummary(roomId, { sinceSeq: startSeq });
                 if (!summary) return;
                 await writeVisitReceipts(userStore, {
-                  visitId: newId('v'),
+                  visitId,
                   hostUserId: parsed[1],
                   visitorUserId: auth.user.id,
                   hostAgent: host.hostAgent,

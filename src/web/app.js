@@ -40,6 +40,18 @@
   var latestRelease = null;
   var updateCheckBusy = false;
   var autoUpdateChecked = false;
+  var knockPollTimer = null;
+  var knockPollBusy = false;
+  var knockInitialized = false;
+  var knockSeenIds = {};
+  var knockPanelOpen = false;
+  var knockDeviceBoundToken = '';
+  var knockNativeConfiguredToken = '';
+  var lastKnockBadgeCount = -1;
+  var knockPermissionState = 'default';
+  var knockPermissionBusy = false;
+  var pendingOpenKnock = false;
+  var KNOCK_TOKEN_STORAGE_KEY = 'lianchong_knock_device_token';
 
   var onboarding = null;
   var obStep = 1;
@@ -247,6 +259,9 @@
       clearInterval(pollTimer);
       pollTimer = null;
     }
+    stopKnockPolling();
+    lastKnockBadgeCount = -1;
+    knockPanelOpen = false;
     pollBusy = false;
     state = null;
     settingsAvatar = null;
@@ -316,7 +331,12 @@
       setView('home');
       revealMainAfterRender();
       connectSSE();
+      startKnockPolling();
       maybeTriggerDaily();
+      if (pendingOpenKnock) {
+        pendingOpenKnock = false;
+        openKnockPanel();
+      }
     } else {
       revealOnboardingAfterRender();
     }
@@ -407,6 +427,7 @@
   }
 
   function logout() {
+    stopKnockPolling(true);
     api('/api/auth/logout', { method: 'POST', body: {} }).catch(function () {}).finally(function () {
       currentUser = null;
       pendingInviteCode = '';
@@ -435,7 +456,17 @@
     if (!Object.prototype.hasOwnProperty.call(data, 'visits') && state && Array.isArray(state.visits)) {
       data = Object.assign({}, data, { visits: state.visits });
     }
+    if (!Object.prototype.hasOwnProperty.call(data, 'notifications') && state && Array.isArray(state.notifications)) {
+      data = Object.assign({}, data, {
+        notifications: state.notifications,
+        knockUnread: state.knockUnread,
+      });
+    }
     state = data;
+    if (!knockInitialized && Array.isArray(state.notifications)) {
+      (state.notifications || []).forEach(function (n) { if (n && n.id) knockSeenIds[n.id] = true; });
+      knockInitialized = true;
+    }
     activeRoomId = state.activeRoomId || state.primaryRoomId;
     var maxSeq = 0;
     (state.events || []).forEach(function (e) { if (e.seq > maxSeq) maxSeq = e.seq; });
@@ -464,6 +495,7 @@
     renderFriends();
     renderSettings();
     renderTabs();
+    renderKnockUi();
   }
 
   function renderShellNames() {
@@ -2124,6 +2156,414 @@
     }).catch(function (err) { showToast(err.message); });
   }
 
+  /* ================= 敲门提醒 ================= */
+
+  function getKnockNotifyPlugin() {
+    if (!isNativeApp()) return null;
+    var cap = window.Capacitor;
+    if (!cap) return null;
+    if (cap.Plugins && cap.Plugins.KnockNotify) return cap.Plugins.KnockNotify;
+    try {
+      if (typeof cap.registerPlugin === 'function') return cap.registerPlugin('KnockNotify');
+    } catch (e) {}
+    return null;
+  }
+
+  function knockUnreadCount() {
+    if (!state) return 0;
+    var n = Number(state.knockUnread);
+    if (!isFinite(n)) n = (state.notifications || []).filter(function (x) { return x && x.unread; }).length;
+    return Math.max(0, Math.floor(n));
+  }
+
+  function updateAppBadge(count) {
+    if (isNativeApp()) {
+      var plug = getKnockNotifyPlugin();
+      if (!plug || typeof plug.syncUnread !== 'function') return;
+      if (lastKnockBadgeCount === count) return;
+      lastKnockBadgeCount = count;
+      try {
+        Promise.resolve(plug.syncUnread({ count: count })).catch(function () {});
+      } catch (e) {}
+      return;
+    }
+    try {
+      if (count > 0 && navigator.setAppBadge) {
+        Promise.resolve(navigator.setAppBadge(count)).catch(function () {});
+      } else if (count <= 0 && navigator.clearAppBadge) {
+        Promise.resolve(navigator.clearAppBadge()).catch(function () {});
+      }
+    } catch (e) {}
+  }
+
+  function renderKnockUi() {
+    if (!state) return;
+    var count = knockUnreadCount();
+    var bell = $('#knockBellBtn');
+    var countEl = $('#knockBellCount');
+    if (bell) bell.classList.toggle('has-unread', count > 0);
+    if (countEl) {
+      countEl.hidden = count <= 0;
+      countEl.textContent = count > 9 ? '9+' : String(count);
+    }
+    var list = state.notifications || [];
+    var latest = null;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].unread) { latest = list[i]; break; }
+    }
+    var banner = $('#knockBanner');
+    if (banner) {
+      banner.hidden = !(count > 0 && latest);
+      if (latest) {
+        var avatarEl = $('#knockBannerAvatar');
+        if (avatarEl) avatarEl.textContent = latest.visitorAvatar || '🔔';
+        var titleEl = $('#knockBannerTitle');
+        if (titleEl) titleEl.textContent = latest.title || '有人来敲门啦';
+        var subEl = $('#knockBannerSub');
+        if (subEl) subEl.textContent = (latest.body || '快去看看') + (count > 1 ? '（共 ' + count + ' 条）' : '');
+      }
+    }
+    var title = count > 0
+      ? '（' + count + '）' + (state.owner ? state.owner.name + ' · ' : '') + '连宠'
+      : (state.owner ? state.owner.name + ' · 连宠' : '连宠');
+    document.title = title;
+    updateAppBadge(count);
+  }
+
+  function renderKnockList() {
+    var el = $('#knockList');
+    if (!el) return;
+    var list = (state && state.notifications) || [];
+    if (!list.length) {
+      el.innerHTML = '<div class="empty-tip">还没有敲门提醒。有人来你的房间串门时，这里会出现记录。</div>';
+      return;
+    }
+    el.innerHTML = list.map(function (n) {
+      if (!n || !n.id) return '';
+      return '<div class="knock-item' + (n.unread ? ' unread' : '') + '" data-knock-id="' + esc(n.id) + '">' +
+        '<span class="knock-item-avatar">' + esc(n.visitorAvatar || '🔔') + '</span>' +
+        '<div class="knock-item-body">' +
+          '<b>' + esc(n.title || '有人来敲门啦') + '</b>' +
+          '<p>' + esc(n.body || '') + '</p>' +
+          '<small>' + esc(formatVisitTime(n.createdAt)) + '</small>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+  }
+
+  function openKnockPanel() {
+    var mask = $('#knockMask');
+    if (!mask) return;
+    knockPanelOpen = true;
+    renderKnockList();
+    mask.classList.add('open');
+    mask.setAttribute('aria-hidden', 'false');
+    markAllKnockRead();
+  }
+
+  function closeKnockPanel() {
+    var mask = $('#knockMask');
+    if (!mask) return;
+    knockPanelOpen = false;
+    mask.classList.remove('open');
+    mask.setAttribute('aria-hidden', 'true');
+  }
+
+  function markAllKnockRead() {
+    if (!state || knockUnreadCount() <= 0) return Promise.resolve();
+    return api('/api/notifications/read', { method: 'POST', body: {} }).then(function (res) {
+      if (!state) return;
+      var now = new Date().toISOString();
+      (state.notifications || []).forEach(function (n) {
+        if (n && n.unread) { n.unread = false; n.readAt = now; }
+      });
+      state.knockUnread = Math.max(0, Number(res && res.unread) || 0);
+      lastKnockBadgeCount = -1;
+      renderKnockUi();
+      if (knockPanelOpen) renderKnockList();
+      if (isNativeApp()) {
+        var plug = getKnockNotifyPlugin();
+        if (plug && typeof plug.syncUnread === 'function') {
+          try { Promise.resolve(plug.syncUnread({ count: 0 })).catch(function () {}); } catch (e) {}
+        }
+        lastKnockBadgeCount = 0;
+      }
+    }).catch(function () {});
+  }
+
+  function showWebKnockNotification(item) {
+    if (isNativeApp()) return;
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    var title = item.title || '有人来敲门啦';
+    var opts = {
+      body: item.body || '',
+      icon: './icons/icon-192.png',
+      badge: './icons/icon-192.png',
+      tag: item.id || ('knock-' + Date.now()),
+      data: { knockId: item.id || '' },
+      renotify: true,
+    };
+    function fallback() {
+      try { new Notification(title, opts); } catch (e) {}
+    }
+    try {
+      if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+        navigator.serviceWorker.ready.then(function (reg) {
+          if (reg && typeof reg.showNotification === 'function') {
+            return reg.showNotification(title, opts).catch(fallback);
+          }
+          fallback();
+        }).catch(fallback);
+      } else {
+        fallback();
+      }
+    } catch (e) {
+      fallback();
+    }
+  }
+
+  function notifyNewKnock(item) {
+    if (!item) return;
+    showToast((item.visitorAvatar || '🔔') + ' ' + (item.visitorName || '朋友') + ' 来敲门啦');
+    showWebKnockNotification(item);
+  }
+
+  function pollKnockNotifications() {
+    if (knockPollBusy || !currentUser || !state || !state.onboarded) return Promise.resolve();
+    knockPollBusy = true;
+    return api('/api/notifications?limit=20').then(function (res) {
+      var items = (res && res.items) || [];
+      var unread = Math.max(0, Number(res && res.unread) || 0);
+      if (knockInitialized) {
+        items.forEach(function (item) {
+          if (!item || !item.id || knockSeenIds[item.id]) return;
+          knockSeenIds[item.id] = true;
+          if (item.unread) notifyNewKnock(item);
+        });
+      } else {
+        items.forEach(function (item) { if (item && item.id) knockSeenIds[item.id] = true; });
+        knockInitialized = true;
+      }
+      if (state) {
+        state.notifications = items;
+        state.knockUnread = unread;
+        renderKnockUi();
+        if (knockPanelOpen) renderKnockList();
+      }
+      checkNativeOpenRequest();
+      return res;
+    }).catch(function (err) {
+      if (err && err.status === 401) showAuth('login');
+    }).finally(function () {
+      knockPollBusy = false;
+    });
+  }
+
+  function startKnockPolling() {
+    if (knockPollTimer) {
+      clearInterval(knockPollTimer);
+      knockPollTimer = null;
+    }
+    knockPollBusy = false;
+    knockPollTimer = setInterval(pollKnockNotifications, 10000);
+    pollKnockNotifications();
+    ensureNativeKnockWatch();
+  }
+
+  function stopKnockPolling(revokeDevice) {
+    if (knockPollTimer) {
+      clearInterval(knockPollTimer);
+      knockPollTimer = null;
+    }
+    knockPollBusy = false;
+    knockInitialized = false;
+    knockSeenIds = {};
+    knockPanelOpen = false;
+    var mask = $('#knockMask');
+    if (mask) {
+      mask.classList.remove('open');
+      mask.setAttribute('aria-hidden', 'true');
+    }
+    if (revokeDevice) revokeNativeKnockWatch();
+  }
+
+  function getKnockTokenStorage() {
+    try { return window.localStorage.getItem(KNOCK_TOKEN_STORAGE_KEY) || ''; } catch (e) { return ''; }
+  }
+
+  function setKnockTokenStorage(token) {
+    try {
+      if (token) window.localStorage.setItem(KNOCK_TOKEN_STORAGE_KEY, token);
+      else window.localStorage.removeItem(KNOCK_TOKEN_STORAGE_KEY);
+    } catch (e) {}
+  }
+
+  function getOrCreateKnockToken() {
+    var existing = getKnockTokenStorage();
+    if (/^[A-Za-z0-9_-]{24,128}$/.test(existing)) return existing;
+    var token = '';
+    try {
+      var bytes = new Uint8Array(24);
+      window.crypto.getRandomValues(bytes);
+      token = Array.prototype.map.call(bytes, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+    } catch (e) {
+      token = 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+    }
+    setKnockTokenStorage(token);
+    return token;
+  }
+
+  function ensureNativeKnockWatch() {
+    if (!isNativeApp() || !currentUser || !state || !state.onboarded) return;
+    var plug = getKnockNotifyPlugin();
+    if (!plug || typeof plug.configure !== 'function') return;
+    var token = getOrCreateKnockToken();
+    function configure() {
+      try {
+        Promise.resolve(plug.configure({ token: token, baseUrl: window.location.origin })).then(function (res) {
+          knockNativeConfiguredToken = token;
+          if (res && typeof res.granted === 'boolean') setKnockPermissionUi(res.granted ? 'granted' : 'denied');
+        }).catch(function () {});
+      } catch (e) {}
+    }
+    if (knockDeviceBoundToken === token) {
+      configure();
+      return;
+    }
+    api('/api/notifications/device', { method: 'POST', body: { token: token, platform: 'android' } }).then(function () {
+      knockDeviceBoundToken = token;
+      configure();
+    }).catch(function () {});
+  }
+
+  function revokeNativeKnockWatch() {
+    var token = getKnockTokenStorage();
+    if (isNativeApp()) {
+      var plug = getKnockNotifyPlugin();
+      if (plug && typeof plug.stop === 'function') {
+        try { Promise.resolve(plug.stop()).catch(function () {}); } catch (e) {}
+      }
+    }
+    if (token && currentUser) {
+      api('/api/notifications/device/revoke', { method: 'POST', body: { token: token } }).catch(function () {});
+    }
+    if (token) setKnockTokenStorage('');
+    knockDeviceBoundToken = '';
+    knockNativeConfiguredToken = '';
+  }
+
+  function checkNativeOpenRequest() {
+    if (!isNativeApp()) return;
+    var plug = getKnockNotifyPlugin();
+    if (!plug || typeof plug.consumeOpen !== 'function') return;
+    try {
+      Promise.resolve(plug.consumeOpen()).then(function (res) {
+        if (res && res.open) {
+          setView('home');
+          openKnockPanel();
+        }
+      }).catch(function () {});
+    } catch (e) {}
+  }
+
+  function setKnockPermissionUi(mode) {
+    knockPermissionState = mode;
+    var textEl = $('#knockPermissionText');
+    var btn = $('#knockPermissionBtn');
+    if (!textEl || !btn) return;
+    if (mode === 'unsupported') {
+      textEl.textContent = isNativeApp()
+        ? '当前 App 版本暂不支持通知栏提醒，更新到新版后可用（现在仍会在 App 内提醒）'
+        : '当前浏览器不支持系统通知，但仍会在 App 内提醒你';
+      btn.hidden = true;
+      return;
+    }
+    btn.hidden = false;
+    if (mode === 'granted') {
+      textEl.textContent = '已开启：有人来你的房间敲门时，会在通知栏和 App 图标上提醒你';
+      btn.textContent = isNativeApp() ? '通知设置' : '已开启';
+      btn.disabled = !isNativeApp();
+      return;
+    }
+    btn.disabled = false;
+    if (mode === 'denied') {
+      textEl.textContent = '通知权限现在是关闭的，请在系统或浏览器设置里允许「连宠」发送通知';
+      btn.textContent = isNativeApp() ? '去开启' : '已关闭';
+      return;
+    }
+    textEl.textContent = '开启后，有人来你的房间串门时会在通知栏和 App 图标上提醒你';
+    btn.textContent = '开启提醒';
+  }
+
+  function refreshKnockPermissionState() {
+    if (!isNativeApp()) {
+      if (!('Notification' in window)) {
+        setKnockPermissionUi('unsupported');
+      } else {
+        setKnockPermissionUi(Notification.permission || 'default');
+      }
+      return;
+    }
+    var plug = getKnockNotifyPlugin();
+    if (!plug || typeof plug.getPermission !== 'function') {
+      setKnockPermissionUi('unsupported');
+      return;
+    }
+    try {
+      Promise.resolve(plug.getPermission()).then(function (res) {
+        setKnockPermissionUi(res && res.granted ? 'granted' : 'denied');
+      }).catch(function () { setKnockPermissionUi('unsupported'); });
+    } catch (e) {
+      setKnockPermissionUi('unsupported');
+    }
+  }
+
+  function requestKnockPermission() {
+    if (knockPermissionBusy) return;
+    if (isNativeApp()) {
+      var plug = getKnockNotifyPlugin();
+      if (!plug || typeof plug.openSettings !== 'function') {
+        showToast('更新到最新版 App 后就能开启通知栏提醒');
+        return;
+      }
+      try {
+        if (knockPermissionState === 'granted') {
+          Promise.resolve(plug.openSettings()).catch(function () {});
+          return;
+        }
+        Promise.resolve(plug.openSettings()).then(function () {
+          showToast('请在系统通知设置里允许「连宠」发送通知');
+        }).catch(function () {});
+      } catch (e) {}
+      return;
+    }
+    if (!('Notification' in window)) {
+      showToast('当前浏览器不支持系统通知');
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      showToast('通知权限已被关闭，请在浏览器设置里重新允许通知');
+      return;
+    }
+    knockPermissionBusy = true;
+    try {
+      Notification.requestPermission().then(function (perm) {
+        knockPermissionBusy = false;
+        setKnockPermissionUi(perm || 'default');
+        if (perm === 'granted') {
+          showToast('敲门通知已开启');
+          pollKnockNotifications();
+        } else if (perm === 'denied') {
+          showToast('通知权限被拒绝，可在浏览器设置里重新允许');
+        }
+      }).catch(function () {
+        knockPermissionBusy = false;
+      });
+    } catch (e) {
+      knockPermissionBusy = false;
+    }
+  }
+
   /* ================= 设置 ================= */
 
   function getAppUpdaterPlugin() {
@@ -2380,6 +2820,7 @@
     }
     renderUpdateStatus();
     renderInviteRow();
+    refreshKnockPermissionState();
     if (!inviteInfo && !inviteInfoLoading && !inviteInfoLoadFailed) {
       loadInviteInfo(false).catch(function () {});
     }
@@ -2485,6 +2926,30 @@
         deleteFeedbackItem(feedbackDeleteBtn.getAttribute('data-delete-feedback'));
         return;
       }
+
+      var knockBell = target.closest('#knockBellBtn');
+      if (knockBell) { openKnockPanel(); return; }
+      var knockBanner = target.closest('#knockBanner');
+      if (knockBanner) { openKnockPanel(); return; }
+      var knockClose = target.closest('#closeKnockBtn');
+      if (knockClose) { closeKnockPanel(); return; }
+      var knockMask = target.closest('#knockMask');
+      if (knockMask && target === knockMask) { closeKnockPanel(); return; }
+      var knockItem = target.closest('[data-knock-id]');
+      if (knockItem) {
+        markAllKnockRead();
+        closeKnockPanel();
+        var kroom = getRoom(state && state.primaryRoomId) || (state && state.rooms && state.rooms[0]);
+        if (kroom) {
+          activeRoomId = kroom.id;
+          setView('room');
+        } else {
+          setView('friends');
+        }
+        return;
+      }
+      var knockPermBtn = target.closest('#knockPermissionBtn');
+      if (knockPermBtn) { requestKnockPermission(); return; }
 
       // 新用户配置流程
       var obAvatar = target.closest('#obAvatars .ob-avatar');
@@ -2855,18 +3320,47 @@
     window.addEventListener('beforeunload', function () {
       if (eventSource) eventSource.close();
       if (pollTimer) clearInterval(pollTimer);
+      if (knockPollTimer) clearInterval(knockPollTimer);
     });
+
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible' && currentUser && state && state.onboarded) {
+        pollKnockNotifications();
+        refreshKnockPermissionState();
+      }
+    });
+
+    if (window.addEventListener) {
+      window.addEventListener('focus', function () {
+        if (currentUser && state && state.onboarded) pollKnockNotifications();
+      });
+    }
   }
 
   function init() {
     syncAppEnvClass();
     detectAppInfo();
     captureInviteFromUrl();
+    try {
+      var openParams = new URLSearchParams(window.location.search || '');
+      if (openParams.get('openKnock') === '1') {
+        pendingOpenKnock = true;
+        openParams.delete('openKnock');
+        var cleanUrl = window.location.pathname + (openParams.toString() ? '?' + openParams.toString() : '') + (window.location.hash || '');
+        window.history.replaceState(null, '', cleanUrl);
+      }
+    } catch (e) {}
     bindEvents();
     setConn(false, '连接中…');
     loadHealth();
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('./sw.js').catch(function () {});
+      navigator.serviceWorker.addEventListener('message', function (e) {
+        if (e && e.data && e.data.type === 'open-knock' && state) {
+          setView('home');
+          openKnockPanel();
+        }
+      });
     }
     api('/api/auth/me').then(function (res) {
       enterSession(res.user, null);

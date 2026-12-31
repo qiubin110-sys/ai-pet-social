@@ -16,6 +16,8 @@ export class JsonUserStore {
     this.invitesFile = path.join(dataDir, 'invites.json');
     this.visitsFile = path.join(dataDir, 'visits.json');
     this.feedbackFile = path.join(dataDir, 'feedback.json');
+    this.notificationsFile = path.join(dataDir, 'knock_notifications.json');
+    this.devicesFile = path.join(dataDir, 'notification_devices.json');
     this.usersDir = path.join(dataDir, 'users');
     this.legacyStateFile = path.join(dataDir, 'state.json');
     this.auth = { version: 1, users: [], sessions: [], legacyClaimedBy: null };
@@ -23,10 +25,56 @@ export class JsonUserStore {
     this.inviteBindings = [];
     this.visits = [];
     this.feedback = [];
+    this.knockNotifications = [];
+    this.notificationDevices = [];
     this.loadAuth();
     this.loadInvites();
     this.loadVisits();
     this.loadFeedback();
+    this.loadKnockNotifications();
+    this.loadNotificationDevices();
+  }
+
+  loadKnockNotifications() {
+    try {
+      if (!fs.existsSync(this.notificationsFile)) return;
+      const parsed = JSON.parse(fs.readFileSync(this.notificationsFile, 'utf8'));
+      this.knockNotifications = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed && parsed.notifications)
+          ? parsed.notifications
+          : [];
+    } catch {
+      this.knockNotifications = [];
+    }
+  }
+
+  saveKnockNotifications() {
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    const tmp = `${this.notificationsFile}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, notifications: this.knockNotifications }), 'utf8');
+    fs.renameSync(tmp, this.notificationsFile);
+  }
+
+  loadNotificationDevices() {
+    try {
+      if (!fs.existsSync(this.devicesFile)) return;
+      const parsed = JSON.parse(fs.readFileSync(this.devicesFile, 'utf8'));
+      this.notificationDevices = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed && parsed.devices)
+          ? parsed.devices
+          : [];
+    } catch {
+      this.notificationDevices = [];
+    }
+  }
+
+  saveNotificationDevices() {
+    fs.mkdirSync(this.dataDir, { recursive: true });
+    const tmp = `${this.devicesFile}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, devices: this.notificationDevices }), 'utf8');
+    fs.renameSync(tmp, this.devicesFile);
   }
 
   loadFeedback() {
@@ -351,6 +399,113 @@ export class JsonUserStore {
       this.saveVisits();
     }
     return { ...row };
+  }
+
+  /** 敲门提醒：按 id 幂等写入，并裁剪到最近 50 条（与 D1 适配层语义一致） */
+  async insertKnockNotification(row) {
+    if (!row || !row.id || !row.userId) return;
+    if (this.knockNotifications.some((n) => n.id === row.id)) return;
+    this.knockNotifications.push({
+      id: row.id,
+      userId: row.userId,
+      type: row.type || 'knock',
+      visitorUserId: row.visitorUserId || '',
+      visitorName: row.visitorName || '',
+      visitorAvatar: row.visitorAvatar || '',
+      roomId: row.roomId || '',
+      roomName: row.roomName || '',
+      visitId: row.visitId || '',
+      title: row.title || '有人来敲门啦',
+      body: row.body || '',
+      createdAt: row.createdAt || new Date().toISOString(),
+      readAt: row.readAt || null,
+    });
+    const mine = this.knockNotifications
+      .filter((n) => n.userId === row.userId)
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || String(b.id).localeCompare(String(a.id)));
+    const drop = new Set(mine.slice(50).map((n) => n.id));
+    if (drop.size) this.knockNotifications = this.knockNotifications.filter((n) => !drop.has(n.id));
+    this.saveKnockNotifications();
+  }
+
+  async listKnockNotifications(userId, limit = 20) {
+    const max = Math.max(1, Math.min(50, Number(limit) || 20));
+    return this.knockNotifications
+      .filter((n) => n.userId === userId)
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || String(b.id).localeCompare(String(a.id)))
+      .slice(0, max)
+      .map((n) => ({ ...n }));
+  }
+
+  async listUnreadKnockNotifications(userId, limit = 10) {
+    const max = Math.max(1, Math.min(50, Number(limit) || 10));
+    return this.knockNotifications
+      .filter((n) => n.userId === userId && !n.readAt)
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)) || String(b.id).localeCompare(String(a.id)))
+      .slice(0, max)
+      .map((n) => ({ ...n }));
+  }
+
+  async countUnreadKnockNotifications(userId) {
+    return this.knockNotifications.filter((n) => n.userId === userId && !n.readAt).length;
+  }
+
+  async markKnockNotificationsRead(userId, ids = null) {
+    const now = new Date().toISOString();
+    const idSet = Array.isArray(ids) && ids.length ? new Set(ids.slice(0, 50).map((id) => String(id || '').slice(0, 120))) : null;
+    let changed = false;
+    for (const n of this.knockNotifications) {
+      if (n.userId !== userId || n.readAt) continue;
+      if (!idSet || idSet.has(n.id)) {
+        n.readAt = now;
+        changed = true;
+      }
+    }
+    if (changed) this.saveKnockNotifications();
+    return this.countUnreadKnockNotifications(userId);
+  }
+
+  async upsertNotificationDevice({ tokenHash, userId, platform = 'android', now = new Date().toISOString() }) {
+    if (!tokenHash || !userId) return;
+    const existing = this.notificationDevices.find((d) => d.tokenHash === tokenHash);
+    if (existing) {
+      existing.userId = userId;
+      existing.platform = platform;
+      existing.lastSeenAt = now;
+      existing.revokedAt = null;
+    } else {
+      this.notificationDevices.push({
+        tokenHash,
+        userId,
+        platform,
+        createdAt: now,
+        lastSeenAt: now,
+        revokedAt: null,
+      });
+    }
+    this.saveNotificationDevices();
+  }
+
+  async findNotificationDevice(tokenHash) {
+    const device = this.notificationDevices.find((d) => d.tokenHash === tokenHash);
+    if (!device || device.revokedAt) return null;
+    return { ...device };
+  }
+
+  async touchNotificationDevice(tokenHash) {
+    const device = this.notificationDevices.find((d) => d.tokenHash === tokenHash);
+    if (device) {
+      device.lastSeenAt = new Date().toISOString();
+      this.saveNotificationDevices();
+    }
+  }
+
+  async revokeNotificationDevice(tokenHash, userId) {
+    const device = this.notificationDevices.find((d) => d.tokenHash === tokenHash && d.userId === userId);
+    if (device && !device.revokedAt) {
+      device.revokedAt = new Date().toISOString();
+      this.saveNotificationDevices();
+    }
   }
 
   /** 跨用户房间目录：读取除当前用户以外其他用户的已保存状态 */

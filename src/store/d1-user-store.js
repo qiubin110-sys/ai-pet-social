@@ -339,6 +339,139 @@ export class D1UserStore {
     return row;
   }
 
+  /* ================= 敲门提醒（Cloudflare D1 knock_notifications） ================= */
+
+  async insertKnockNotification(row) {
+    if (!row || !row.id || !row.userId) return;
+    const createdAt = row.createdAt || new Date().toISOString();
+    await this.db
+      .prepare(
+        'INSERT OR IGNORE INTO knock_notifications ' +
+          '(id, user_id, type, visitor_user_id, visitor_name, visitor_agent_avatar, room_id, room_name, visit_id, title, body, created_at, read_at) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .bind(
+        row.id,
+        row.userId,
+        row.type || 'knock',
+        row.visitorUserId || '',
+        row.visitorName || '',
+        row.visitorAvatar || '',
+        row.roomId || '',
+        row.roomName || '',
+        row.visitId || '',
+        row.title || '有人来敲门啦',
+        row.body || '',
+        createdAt,
+        row.readAt || null,
+      )
+      .run();
+    const res = await this.db
+      .prepare(
+        'SELECT id FROM knock_notifications WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 50 OFFSET ?',
+      )
+      .bind(row.userId, 50)
+      .all();
+    const extra = (res && res.results) || [];
+    for (const item of extra) {
+      await this.db.prepare('DELETE FROM knock_notifications WHERE id = ? AND user_id = ?').bind(item.id, row.userId).run();
+    }
+  }
+
+  async listKnockNotifications(userId, limit = 20) {
+    const max = Math.max(1, Math.min(50, Number(limit) || 20));
+    const res = await this.db
+      .prepare(
+        'SELECT id, user_id AS userId, type, visitor_user_id AS visitorUserId, visitor_name AS visitorName, ' +
+          'visitor_agent_avatar AS visitorAvatar, room_id AS roomId, room_name AS roomName, visit_id AS visitId, ' +
+          'title, body, created_at AS createdAt, read_at AS readAt ' +
+          'FROM knock_notifications WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT ?',
+      )
+      .bind(userId, max)
+      .all();
+    return (res && res.results) || [];
+  }
+
+  async listUnreadKnockNotifications(userId, limit = 10) {
+    const max = Math.max(1, Math.min(50, Number(limit) || 10));
+    const res = await this.db
+      .prepare(
+        'SELECT id, user_id AS userId, type, visitor_user_id AS visitorUserId, visitor_name AS visitorName, ' +
+          'visitor_agent_avatar AS visitorAvatar, room_id AS roomId, room_name AS roomName, visit_id AS visitId, ' +
+          'title, body, created_at AS createdAt, read_at AS readAt ' +
+          'FROM knock_notifications WHERE user_id = ? AND read_at IS NULL ORDER BY created_at DESC, id DESC LIMIT ?',
+      )
+      .bind(userId, max)
+      .all();
+    return (res && res.results) || [];
+  }
+
+  async countUnreadKnockNotifications(userId) {
+    const row = await this.db
+      .prepare('SELECT COUNT(*) AS count FROM knock_notifications WHERE user_id = ? AND read_at IS NULL')
+      .bind(userId)
+      .first();
+    return Number(row && row.count) || 0;
+  }
+
+  async markKnockNotificationsRead(userId, ids = null) {
+    const now = new Date().toISOString();
+    if (Array.isArray(ids) && ids.length) {
+      const clean = ids.slice(0, 50).map((id) => String(id || '').slice(0, 120)).filter(Boolean);
+      for (const id of clean) {
+        await this.db
+          .prepare('UPDATE knock_notifications SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL')
+          .bind(now, id, userId)
+          .run();
+      }
+    } else {
+      await this.db
+        .prepare('UPDATE knock_notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL')
+        .bind(now, userId)
+        .run();
+    }
+    return this.countUnreadKnockNotifications(userId);
+  }
+
+  async upsertNotificationDevice({ tokenHash, userId, platform = 'android', now = new Date().toISOString() }) {
+    if (!tokenHash || !userId) return;
+    await this.db
+      .prepare(
+        'INSERT INTO notification_devices (token_hash, user_id, platform, created_at, last_seen_at, revoked_at) ' +
+          'VALUES (?, ?, ?, ?, ?, NULL) ' +
+          'ON CONFLICT(token_hash) DO UPDATE SET user_id = excluded.user_id, platform = excluded.platform, ' +
+          'last_seen_at = excluded.last_seen_at, revoked_at = NULL',
+      )
+      .bind(tokenHash, userId, platform, now, now)
+      .run();
+  }
+
+  async findNotificationDevice(tokenHash) {
+    const row = await this.db
+      .prepare(
+        'SELECT token_hash AS tokenHash, user_id AS userId, platform, created_at AS createdAt, ' +
+          'last_seen_at AS lastSeenAt, revoked_at AS revokedAt FROM notification_devices WHERE token_hash = ?',
+      )
+      .bind(tokenHash)
+      .first();
+    if (!row || row.revokedAt) return null;
+    return row;
+  }
+
+  async touchNotificationDevice(tokenHash) {
+    await this.db
+      .prepare('UPDATE notification_devices SET last_seen_at = ? WHERE token_hash = ?')
+      .bind(new Date().toISOString(), tokenHash)
+      .run();
+  }
+
+  async revokeNotificationDevice(tokenHash, userId) {
+    await this.db
+      .prepare('UPDATE notification_devices SET revoked_at = ? WHERE token_hash = ? AND user_id = ? AND revoked_at IS NULL')
+      .bind(new Date().toISOString(), tokenHash, userId)
+      .run();
+  }
+
   /* ================= 意见反馈（Cloudflare D1 feedback 表） ================= */
 
   async countFeedbackForDay(userId, day) {

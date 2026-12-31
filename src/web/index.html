@@ -155,6 +155,10 @@
               <div class="eyebrow">我的 AI</div>
               <h1 class="title"><span id="ownerName">我的宠物</span> <span class="tag-soft" id="companionTag">陪伴第 1 天</span></h1>
             </div>
+            <button type="button" class="knock-bell" id="knockBellBtn" aria-label="敲门提醒" title="敲门提醒">
+              <span aria-hidden="true">🔔</span>
+              <i class="knock-bell-count" id="knockBellCount" hidden>0</i>
+            </button>
           </header>
 
           <div class="pet-stage">
@@ -202,6 +206,15 @@
               <span id="petStatusSub">在窗边发呆，偶尔看看门外有没有新朋友</span>
             </div>
             <button class="text-btn" data-go="room" id="statusGoBtn">去看它</button>
+          </div>
+
+          <div class="knock-banner" id="knockBanner" role="button" tabindex="0" hidden>
+            <span class="knock-banner-avatar" id="knockBannerAvatar">🦊</span>
+            <div class="knock-banner-text">
+              <b id="knockBannerTitle">有人来敲门啦</b>
+              <small id="knockBannerSub">快去看看</small>
+            </div>
+            <button type="button" class="knock-banner-btn" id="knockBannerBtn">查看</button>
           </div>
 
           <div class="chips" id="homeChips">
@@ -352,6 +365,17 @@
               <button type="button" class="switch-btn" id="autoVisitToggle" role="switch" aria-checked="true">开</button>
             </div>
             <button class="ghost-btn settings-btn" data-go="friends" id="settingsFriendsBtn">看看认识的朋友</button>
+          </div>
+
+          <div class="card settings-card">
+            <div class="card-head">敲门通知</div>
+            <div class="settings-row">
+              <div>
+                <b>有人来敲门时提醒我</b>
+                <small id="knockPermissionText">开启后，有人来你的房间串门时会在通知栏和 App 图标上提醒你</small>
+              </div>
+              <button type="button" class="ghost-btn" id="knockPermissionBtn">开启提醒</button>
+            </div>
           </div>
 
           <div class="card settings-card">
@@ -507,6 +531,18 @@
             <div class="feedback-list-head"><b>我的反馈</b><em id="feedbackListCount"></em></div>
             <div id="feedbackList" class="feedback-list"><div class="empty-tip">还没有反馈记录</div></div>
           </div>
+        </div>
+      </div>
+
+      <!-- 敲门提醒底部弹层 -->
+      <div class="sheet-mask" id="knockMask" aria-hidden="true">
+        <div class="sheet knock-sheet" role="dialog" aria-modal="true" aria-labelledby="knockTitle">
+          <div class="sheet-handle"></div>
+          <div class="sheet-head">
+            <b id="knockTitle">敲门提醒</b>
+            <button type="button" class="close-btn" id="closeKnockBtn" aria-label="关闭">✕</button>
+          </div>
+          <div id="knockList" class="knock-list"></div>
         </div>
       </div>
 

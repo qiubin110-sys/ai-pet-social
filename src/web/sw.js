@@ -1,5 +1,5 @@
 /* 连宠 PWA Service Worker：网络优先，离线回落静态壳 */
-const CACHE_NAME = 'lianchong-v5';
+const CACHE_NAME = 'lianchong-v6';
 const SHELL = [
   './',
   './index.html',
@@ -54,5 +54,21 @@ self.addEventListener('fetch', (event) => {
           headers: { 'Content-Type': 'text/plain; charset=utf-8' },
         });
       }),
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const knockId = event.notification && event.notification.data && event.notification.data.knockId;
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      for (const client of list) {
+        if (client.url && new URL(client.url).origin === self.location.origin) {
+          client.postMessage({ type: 'open-knock', knockId: knockId || '' });
+          return client.focus();
+        }
+      }
+      return self.clients.openWindow('./?openKnock=1');
+    }),
   );
 });

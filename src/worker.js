@@ -17,6 +17,14 @@ import { searchDirectory, extractHostRoom, parseStateRecord } from './core/room-
 import { newId } from './core/ids.js';
 import { listPublicVisits, publicVisit, stateWithVisits, writeVisitReceipts } from './core/visit-receipts.js';
 import {
+  countUnreadKnockNotifications,
+  isValidDeviceToken,
+  listPublicKnockNotifications,
+  normalizeDevicePlatform,
+  notifyHostKnock,
+  publicKnockNotification,
+} from './core/knock-notifications.js';
+import {
   buildDailyCandidates,
   buildHomeDaily,
   buildVisitedDaily,
@@ -274,6 +282,16 @@ export default {
           app.journal.subscribe(() => {
             persister.queue(app.serialize());
           });
+          const visitId = newId('v');
+          await notifyHostKnock(userStore, {
+            visitId,
+            hostUserId: choose.userId,
+            visitorUserId: userId,
+            visitorAgent: app.agents.get(app.ownerAgentId),
+            roomId: choose.roomId,
+            roomName: host.hostRoom.name || choose.roomName,
+            createdAt: new Date().toISOString(),
+          });
           const result = await app.visit(choose.roomId, app.ownerAgentId);
           const donePromise = Promise.resolve(result.done);
           const timeoutMs = Math.max(10000, Number(env.DAILY_VISIT_TIMEOUT_MS || 90000));
@@ -307,7 +325,7 @@ export default {
           app.setDaily(daily);
           try {
             await writeVisitReceipts(userStore, {
-              visitId: newId('v'),
+              visitId,
               hostUserId: choose.userId,
               visitorUserId: userId,
               hostAgent: host.hostAgent,
@@ -484,6 +502,21 @@ export default {
         return jsonResponse({ ok: true }, 200, { 'Set-Cookie': clearSessionCookie() });
       }
 
+      // 原生 App 后台轮询敲门提醒（设备 token 绑定，不走登录 Cookie）
+      if (pathname === '/api/knock-watch' && method === 'POST') {
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        const rawToken = typeof body.token === 'string' ? body.token.trim() : '';
+        if (!isValidDeviceToken(rawToken)) return jsonResponse({ error: '设备未绑定' }, 401);
+        const tokenHash = await hashToken(rawToken);
+        const device = await userStore.findNotificationDevice(tokenHash);
+        if (!device) return jsonResponse({ error: '设备未绑定' }, 401);
+        await userStore.touchNotificationDevice(tokenHash).catch(() => {});
+        const rows = await userStore.listUnreadKnockNotifications(device.userId, 10).catch(() => []);
+        const items = (Array.isArray(rows) ? rows : []).map(publicKnockNotification).filter(Boolean);
+        const unread = await countUnreadKnockNotifications(userStore, device.userId);
+        return jsonResponse({ ok: true, unread, items });
+      }
+
       // ---------- 以下 API 均需登录 ----------
       if (!pathname.startsWith('/api/')) return jsonResponse({ error: '接口不存在' }, 404);
       const auth = await currentAuth();
@@ -493,6 +526,42 @@ export default {
       if (pathname === '/api/stream' && method === 'GET') {
         // Worker 无状态，云端由前端轮询 /api/events；保留接口给出明确提示
         return jsonResponse({ ok: false, error: '云端版本请使用 /api/events 轮询', runtime: 'worker' }, 410);
+      }
+
+      if (pathname === '/api/notifications' && method === 'GET') {
+        const limit = Math.max(1, Math.min(30, Number(url.searchParams.get('limit') || 20) || 20));
+        const items = await listPublicKnockNotifications(userStore, userId, limit);
+        const unread = await countUnreadKnockNotifications(userStore, userId);
+        return jsonResponse({ ok: true, unread, items });
+      }
+
+      if (pathname === '/api/notifications/read' && method === 'POST') {
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        const ids = Array.isArray(body.ids) ? body.ids : null;
+        const unread = await userStore.markKnockNotificationsRead(userId, ids);
+        return jsonResponse({ ok: true, unread });
+      }
+
+      if (pathname === '/api/notifications/device' && method === 'POST') {
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        const rawToken = typeof body.token === 'string' ? body.token.trim() : '';
+        if (!isValidDeviceToken(rawToken)) return jsonResponse({ error: '设备标识不正确' }, 400);
+        const tokenHash = await hashToken(rawToken);
+        await userStore.upsertNotificationDevice({
+          tokenHash,
+          userId,
+          platform: normalizeDevicePlatform(body.platform),
+        });
+        return jsonResponse({ ok: true });
+      }
+
+      if (pathname === '/api/notifications/device/revoke' && method === 'POST') {
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        const rawToken = typeof body.token === 'string' ? body.token.trim() : '';
+        if (isValidDeviceToken(rawToken)) {
+          await userStore.revokeNotificationDevice(await hashToken(rawToken), userId);
+        }
+        return jsonResponse({ ok: true });
       }
 
       if (pathname === '/api/events' && method === 'GET') {
@@ -831,6 +900,16 @@ export default {
           app.journal.subscribe(() => {
             persister.queue(app.serialize());
           });
+          const visitId = newId('v');
+          await notifyHostKnock(userStore, {
+            visitId,
+            hostUserId,
+            visitorUserId: userId,
+            visitorAgent: app.agents.get(app.ownerAgentId),
+            roomId,
+            roomName: host.hostRoom.name || '',
+            createdAt: new Date().toISOString(),
+          });
           const startTs = Date.now();
           const startSeq = app.journal.seq;
           const result = await app.visit(roomId, app.ownerAgentId);
@@ -856,7 +935,7 @@ export default {
             const summary = app.engine.latestSummary(roomId, { sinceSeq: startSeq });
             if (summary) {
               await writeVisitReceipts(userStore, {
-                visitId: newId('v'),
+                visitId,
                 hostUserId,
                 visitorUserId: userId,
                 hostAgent: host.hostAgent,
