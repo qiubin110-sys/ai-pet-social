@@ -243,7 +243,10 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 3. `tests/multiuser.test.js` 与 `tests/app-updater.test.js`：版本接口、APK 校验值与内置更新接线断言
 4. 构建 APK 后复制到 `src/web/download/ai-pet-social.apk` 与 `releases/`，再 `npm run deploy:pages`；线上 `/api/app/version` 会带 `apkSha256` 供 App 内更新校验
 
-然后把 APK 归档到 `releases/ai-pet-social-<版本>-release.apk`（本地归档、被忽略），打 tag 并在 GitHub Release 上传该 APK；不要把 APK 提交进 Git。
+5. 把 APK 归档到 `releases/ai-pet-social-<版本>-release.apk`（本地归档、被忽略），打 tag 并推送：
+   `git tag v<版本>`、`git push origin main`、`git push origin v<版本>`。不要把 APK 提交进 Git。
+6. **创建 GitHub Release 并上传 APK 附件**（只推 tag 不会自动生成 Release；漏掉这一步时仓库主页 Releases 会继续显示上一个版本）：在 https://github.com/qiubin110-sys/ai-pet-social/releases/new 选择刚推送的 tag，标题写 `v<版本> · <主题>`，正文写更新内容、APK 大小、SHA-256 与签名说明，上传 `releases/ai-pet-social-<版本>-release.apk`，勾选设为 latest release，不勾 Pre-release。
+7. **发版后验收到 GitHub**：`/releases/latest` 必须跳到新 tag；Release 附件大小和 SHA-256 必须与本地归档、`src/core/app-version.js` 的 `apkSha256` 一致；README 版本记录同步补上发布页链接与 Release 文件信息。
 
 ---
 
@@ -261,13 +264,17 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 | 1.1 | 2 | 2026-12-31 | debug 内测 | 真机适配：去掉假状态栏，接入 Android 安全区与 SystemBars，原生 App 全屏 |
 | 1.0 | 1 | 2026-12-31 | debug 内测 | 首个 Capacitor APK，加载线上 PWA |
 
-- 1.3.0 Release 文件：`ai-pet-social-1.3.0-release.apk`，3,886,057 bytes，SHA-256 `36F6A3822B7358D4499B236C141582C3556BF6847912FF4C8461B45878B19518`（以 GitHub Release 附件与校验结果为准，下载后可用 `certutil -hashfile <文件> SHA256` 或 `Get-FileHash` 核对）。
 - 发布页：https://github.com/qiubin110-sys/ai-pet-social/releases/tag/v1.3.0
+- 1.3.0 Release 文件：`ai-pet-social-1.3.0-release.apk`，3,886,057 bytes，SHA-256 `36F6A3822B7358D4499B236C141582C3556BF6847912FF4C8461B45878B19518`（以 GitHub Release 附件与校验结果为准，下载后可用 `certutil -hashfile <文件> SHA256` 或 `Get-FileHash` 核对）。
 - 发布页：https://github.com/qiubin110-sys/ai-pet-social/releases/tag/v1.4.0
 - 1.4.0 Release 文件：`ai-pet-social-1.4.0-release.apk`，3,886,385 bytes，SHA-256 `80AB663894FE8125AD7E83C5BE272C8287AD8EAEBB4586D2A1C2345DAC54814A`（下载后可用 `certutil -hashfile <文件> SHA256` 或 `Get-FileHash` 核对）。
 - 发布页：https://github.com/qiubin110-sys/ai-pet-social/releases/tag/v1.4.1
 - 1.4.1 Release 文件：`ai-pet-social-1.4.1-release.apk`，3,886,377 bytes，SHA-256 `6337F50A51E5C516D5241F228037F87F088BFA35B9071122EF7A3FCAD768734C`（下载后可用 `certutil -hashfile <文件> SHA256` 或 `Get-FileHash` 核对）。
+- 发布页：https://github.com/qiubin110-sys/ai-pet-social/releases/tag/v1.4.2
+- 1.4.2 Release 文件：`ai-pet-social-1.4.2-release.apk`，3,891,769 bytes，SHA-256 `3D9F82BFD98BE9092CC80F35300B70F21965D67C1F04AD0338C9A46F27D16B4A`（下载后可用 `certutil -hashfile <文件> SHA256` 或 `Get-FileHash` 核对）。
+- 发布页：https://github.com/qiubin110-sys/ai-pet-social/releases/tag/v1.4.3
 - 1.4.3 Release 文件：`ai-pet-social-1.4.3-release.apk`，3,891,765 bytes，SHA-256 `D0839DEFB8A95D830D2CF43AF5487E0038FC65FCDBC2749499557CDAD4446EC0`（下载后可用 `certutil -hashfile <文件> SHA256` 或 `Get-FileHash` 核对）。
+- 发布页：https://github.com/qiubin110-sys/ai-pet-social/releases/tag/v1.4.4
 - 1.4.4 Release 文件：`ai-pet-social-1.4.4-release.apk`，3,895,805 bytes，SHA-256 `6712613B8A5A0A10BA8BEBC40260A70040325DF0C719623BFE27457AA387FC99`（下载后可用 `certutil -hashfile <文件> SHA256` 或 `Get-FileHash` 核对）。
 
 更多上线与验收记录见 `docs/DEPLOYMENT.md`，模块设计见 `docs/ARCHITECTURE.md`，路线图见 `docs/ROADMAP.md`。
