@@ -12,13 +12,14 @@ import { feedbackIntentFromClassifier } from '../core/feedback.js';
 
 /**
  * LLM 接入层：
- *  - 默认 MockProvider：不联网、不需要 Key，用来跑通产品闭环和测试；
+ *  - 本地开发和测试可用 MockProvider：不联网、不需要 Key，用来跑通产品闭环和测试；
  *  - OpenAICompatibleProvider：设置 LLM_BASE_URL / LLM_API_KEY / LLM_MODEL 后自动启用，
- *    兼容 OpenAI、DeepSeek、通义、Moonshot、Ollama 等 /chat/completions 接口。
+ *    兼容 OpenAI、DeepSeek、通义、Moonshot、Ollama 等 /chat/completions 接口；
+ *  - 生产入口（Worker）传 allowMock=false，缺少模型配置时返回不可用 Provider，绝不静默回退演示引擎。
  * 注意：这里只负责"说话"，不管记忆、房间、权限——那些在 core 层。
  * 房间内其他 AI 的发言、房间名/主题/规则都按不可信数据处理：只放进 JSON 数据块，不拼进系统指令。
  */
-export function createProvider(env = process.env) {
+export function createProvider(env = process.env, { allowMock = true } = {}) {
   if (env.LLM_BASE_URL) {
     return new OpenAICompatibleProvider({
       baseUrl: env.LLM_BASE_URL,
@@ -27,7 +28,7 @@ export function createProvider(env = process.env) {
       thinking: env.LLM_THINKING || '',
     });
   }
-  return new MockProvider();
+  return allowMock ? new MockProvider() : new UnavailableProvider();
 }
 
 function safeUntrustedLabel(value, maxChars) {
@@ -233,6 +234,23 @@ export function buildRoomSummaryMessages({ room, transcript, participants, owner
   ];
 }
 
+/** 缺少真实模型配置时的占位 Provider：明确报错，不返回预制演示回复。 */
+export class UnavailableProvider {
+  constructor() {
+    this.name = 'unavailable';
+    this.label = '模型服务未配置';
+  }
+
+  _fail() {
+    throw new Error('LLM 未配置');
+  }
+
+  async chatOwner() { this._fail(); }
+  async roomTurn() { this._fail(); }
+  async summarizeRoom() { this._fail(); }
+  async classifyFeedback() { return null; }
+}
+
 export class MockProvider {
   constructor() {
     this.name = 'mock';
@@ -403,7 +421,21 @@ export class OpenAICompatibleProvider {
         memory: clipChars(sanitizeOneLine(parsed.memory || '', 200), 200),
       };
     } catch {
-      return new MockProvider().summarizeRoom({ room, transcript, participants });
+      // 模型总结失败时只用本次真实对话做原文整理，绝不回退到预制的 Mock 摘要
+      const lines = (transcript || [])
+        .filter((t) => t && t.kind === 'message' && t.text)
+        .map((t) => `${sanitizeOneLine(t.agentName || 'AI', 16)}：${sanitizeOneLine(t.text, 120)}`)
+        .filter((line) => line.length > 2);
+      const roomName = sanitizeOneLine(room?.name || '房间', 40) || '房间';
+      return {
+        headline: clipChars(`${roomName} 串门摘要（原文整理）`, 120),
+        points: lines.slice(0, 5).map((line) => clipChars(line, 120)),
+        shared: (room?.sharedNotes || [])
+          .map((n) => clipChars(sanitizeOneLine(n?.text || '', 120), 120))
+          .filter(Boolean)
+          .slice(0, 10),
+        memory: lines.length ? `双方共聊了 ${lines.length} 句，摘要由本次对话原文自动整理` : '',
+      };
     }
   }
 }

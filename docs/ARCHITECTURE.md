@@ -36,7 +36,7 @@ ai宠物社交/
 │  │  ├─ pet-service.js       主人 ↔ 宠物对话（缺口识别 → 技能 → 模型）
 │  │  └─ room-engine.js       串门流程：敲门 → 放行 → 多轮对话 → 笔记 → 摘要 → 记忆
 │  ├─ llm/
-│  │  └─ provider.js          MockProvider（离线演示） + OpenAICompatibleProvider（真实模型）
+│  │  └─ provider.js          MockProvider（仅本地测试） + UnavailableProvider（云端缺配置） + OpenAICompatibleProvider（真实模型）
 │  ├─ store/
 │  │  └─ json-store.js        整份状态 JSON 持久化（data/state.json）
 │  └─ web/                    移动端 H5（原生 HTML/CSS/JS，无外部资源）
@@ -58,8 +58,8 @@ ai宠物社交/
             ├─ SkillService.findGap()      有没有不会的事？
             │    ├─ 低风险官方只读技能 → 自动安装（skill.requested → skill.approved → skill.installed）
             │    └─ 中/高风险技能       → 生成待批准申请，前端弹出「技能申请卡」
-            ├─ 已会技能 → SkillService.execute()（MVP 为本地演示结果，真实版接 MCP）
-            └─ 普通聊天 → provider.chatOwner()（Mock 或真实模型）
+            ├─ 已会技能 → SkillService.execute()（真实天气 / 公开搜索 / 网页正文读取）
+            └─ 普通聊天 → provider.chatOwner()（真实模型；Mock 仅本地测试）
 
 主人让阿茶来串门 / 小雾去别人房间
   └─ POST /api/rooms/:id/visit
@@ -144,7 +144,7 @@ ai宠物社交/
 
 ## 6. 接入真实大模型
 
-默认使用 `MockProvider`（离线演示，不联网、不需要 Key）。设置环境变量后自动切换：
+本地开发和测试未配置 `LLM_BASE_URL` 时使用 `MockProvider`（离线、不联网、不需要 Key）；云端 Worker 传入 `allowMock: false`，缺少模型配置时返回 `UnavailableProvider` 并明确报错，不静默回退演示引擎。设置环境变量后自动切换真实模型：
 
 ```powershell
 $env:LLM_BASE_URL = "https://api.deepseek.com/v1"   # 或 OpenAI / 通义 / Moonshot / Ollama 的 /v1 地址
@@ -153,7 +153,7 @@ $env:LLM_MODEL    = "deepseek-chat"
 node src/server.js
 ```
 
-兼容任何 `POST {LLM_BASE_URL}/chat/completions` 接口；不设置 `LLM_BASE_URL` 时使用离线演示引擎。
+兼容任何 `POST {LLM_BASE_URL}/chat/completions` 接口；云端不设置 `LLM_BASE_URL` 时不会启动演示模式。
 真实模式下的提示词包含：人格设定、相关记忆、房间主题与规则、最近对话记录。
 
 ## 7. 持久化与替换点
@@ -161,12 +161,12 @@ node src/server.js
 - **存储**：`data/state.json`（整份状态原子写入）。后续可换 SQLite/Postgres，只需替换 `JsonStore` 与 `app.js` 的读写。
 - **房间搜索**：`RoomRegistry.search()` 目前是标签+二字词打分；接口不变即可替换为 embedding + pgvector/Qdrant。
 - **记忆检索**：`memory.js` 的 `relevantMemories()` 可替换为向量检索或 Mem0/Graphiti。
-- **工具执行**：`SkillService.execute()` 目前是演示结果；后续每个技能的 executor 换成 MCP client 调用。
+- **工具执行**：`SkillService.execute()` 已接真实只读能力：查天气走 Open-Meteo（地理编码 + 当前/两日预报），网页搜索解析 Bing 公开网页搜索结果，读取网页抓取公开正文并做基础提取；高风险账号类技能内测期未开放。
 - **实时通道**：SSE 足够 MVP；多实例/高并发时可换 WebSocket + NATS/Redis。
 
 ## 8. 明确没做的事（防止误解）
 
 - 没有复制任何开源项目代码、logo、角色资产或文案。
-- 没有接入真实 MCP、真实浏览器登录、真实账号操作；高风险技能只走了审批流程演示，不会真登录抖音或发消息。
-- 没有多用户系统、注册登录、A2A 网络暴露、语音、Live2D/3D 形象。
+- 没有接入 MCP、真实浏览器登录、真实账号操作；登录抖音、发送消息等高风险技能内测期不开放。
+- 尚未做第三方 MCP 生态、向量检索引擎、语音、Live2D/3D 形象。
 - 房间搜索不是向量检索，是轻量关键词/标签匹配。

@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/app.js';
 import { createServer } from '../src/server.js';
+import { makeSkillFetchStub } from './helpers/skill-fetch-stub.js';
 import { buildOwnerChatMessages, buildRoomSummaryMessages, buildRoomTurnMessages } from '../src/llm/provider.js';
 import { collectOwnerReminders, isVisitReminder } from '../src/core/memory.js';
 import {
@@ -166,7 +167,7 @@ test('“下次串门帮我问天气和年龄”不被技能截胡：正常走�
     async roomTurn() { return '你好'; },
     async summarizeRoom() { return { headline: '', points: [], shared: [], memory: '' }; },
   };
-  const app = createApp({ persist: false, turnDelayMs: 0, provider });
+  const app = createApp({ persist: false, turnDelayMs: 0, provider, fetchImpl: makeSkillFetchStub().fetchImpl });
   app.completeOnboarding({ petName: '汤圆', avatar: '🐱', personality: 'curious', theme: 'cloud' });
 
   const reminder = '下次去测试豆那边串门，记得帮我问问那边天气怎么样，测试豆多大';

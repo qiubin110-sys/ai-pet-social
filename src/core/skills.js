@@ -1,7 +1,7 @@
 import { newId } from './ids.js';
 
 /**
- * 内核能力：小雾一出生就带的能力，不算外部技能，也不需要安装。
+ * 内核能力：宠物一出生就带的能力，不算外部技能，也不需要安装。
  * 对应 README 第 8 节：不预装任何外部 MCP / 工具。
  */
 export const CORE_SKILLS = [
@@ -15,12 +15,11 @@ export const CORE_SKILLS = [
 ];
 
 /**
- * 外部技能目录（演示版）。
- * 真实版本会接官方 MCP Registry / 精选目录；这里先用本地目录模拟"技能商店"。
+ * 外部技能目录（内测版）：只保留已经接入真实执行能力的官方只读技能。
+ * 账号登录、代发消息等高风险能力暂不开放，避免用户学会后无法真正使用。
  * 权限分级：
  *  - low + 只读 + 官方：可自动安装，事后告知；
- *  - medium / 第三方：必须主人批准；
- *  - high / 涉及账号、写入、花钱：必须主人批准，且每次敏感动作二次确认。
+ *  - medium：必须主人批准。
  */
 export const SKILL_CATALOG = [
   {
@@ -39,48 +38,24 @@ export const SKILL_CATALOG = [
     id: 'web.search',
     name: '网页搜索',
     icon: '🔎',
-    description: '联网搜索公开网页，并用一句话总结结果',
+    description: '联网搜索公开网页，返回最相关的 2 条结果',
     provider: 'official',
     permissions: ['network:web'],
     risk: 'low',
     readonly: true,
-    cost: '每天 20 次',
+    cost: '免费',
     autoApprove: true,
   },
   {
     id: 'web.browse',
     name: '读取网页',
     icon: '📄',
-    description: '打开一个公开网页，读取正文并回答你的问题',
+    description: '打开公开网页，读取正文并给出内容摘要',
     provider: 'official',
     permissions: ['network:web'],
     risk: 'medium',
     readonly: true,
-    cost: '每天 10 次',
-    autoApprove: false,
-  },
-  {
-    id: 'douyin.login',
-    name: '登录抖音',
-    icon: '🎵',
-    description: '使用主人授权的浏览器会话登录抖音（只读浏览）',
-    provider: 'community',
-    permissions: ['account:douyin', 'browser:control'],
-    risk: 'high',
-    readonly: false,
-    cost: '需扫码授权',
-    autoApprove: false,
-  },
-  {
-    id: 'message.send',
-    name: '发送消息',
-    icon: '✉️',
-    description: '代主人给指定联系人发消息（每次发送都要确认）',
-    provider: 'community',
-    permissions: ['account:im', 'write:message'],
-    risk: 'high',
-    readonly: false,
-    cost: '需绑定账号',
+    cost: '免费',
     autoApprove: false,
   },
 ];
@@ -115,37 +90,213 @@ export const CAPABILITY_HINTS = [
       /(?:我想|我要|想要|想让你)(?:上网|联网)?(?:搜索|搜一下|查一下资料|查资料)/,
     ],
   },
-  {
-    skillId: 'douyin.login',
-    patterns: [
-      /(?:帮我|替我|你能不能|你能|可以|能不能|想让你)[^。！？\n]{0,8}(?:登录|登陆|授权)[^。！？\n]{0,12}抖音/,
-      /抖音[^。！？\n]{0,10}(?:登录|登陆|授权)[^。！？\n]{0,4}(?:吗|嘛|么|可以|一下)/,
-    ],
-  },
-  {
-    skillId: 'message.send',
-    patterns: [
-      /(?:帮我|替我|你帮我|能不能|可以|麻烦你?)[^。！？\n]{0,10}(?:发.{0,2}消息|发.{0,2}微信|回消息|回微信|回复(?:他|她|他们|对方|一下)?)/,
-      /(?:帮我|替我)给[^。！？\n]{1,10}(?:发|回)(?:个|一条)?(?:消息|微信)/,
-    ],
-  },
 ];
 
-const CITY_WEATHER = {
-  成都: '多云，12~18℃，风很轻，适合窝在窗边喝茶',
-  北京: '晴，0~9℃，干冷，出门记得围巾',
-  上海: '小雨，9~14℃，带伞',
-  深圳: '晴，19~26℃，有点晒',
-  广州: '多云，17~24℃，舒服',
+const WEATHER_TIMEOUT_MS = 9000;
+const SEARCH_TIMEOUT_MS = 10000;
+const BROWSE_TIMEOUT_MS = 10000;
+
+const WEATHER_CODES = {
+  0: '晴',
+  1: '大致晴朗',
+  2: '多云',
+  3: '阴',
+  45: '有雾',
+  48: '有雾凇',
+  51: '轻微毛毛雨',
+  53: '毛毛雨',
+  55: '较强毛毛雨',
+  56: '冻毛毛雨',
+  57: '较强冻毛毛雨',
+  61: '小雨',
+  63: '中雨',
+  65: '大雨',
+  66: '冻雨',
+  67: '较强冻雨',
+  71: '小雪',
+  73: '中雪',
+  75: '大雪',
+  77: '雪粒',
+  80: '小阵雨',
+  81: '阵雨',
+  82: '强阵雨',
+  85: '小阵雪',
+  86: '强阵雪',
+  95: '雷阵雨',
+  96: '雷阵雨伴小冰雹',
+  99: '雷阵雨伴大冰雹',
 };
 
+function weatherCodeText(code) {
+  return WEATHER_CODES[Number(code)] || '天气多变';
+}
+
+function numberOr(value, fallback = null) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function clipText(text, maxChars) {
+  const clean = String(text ?? '').replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxChars) return clean;
+  return `${clean.slice(0, Math.max(0, maxChars - 1)).trimEnd()}…`;
+}
+
+function decodeHtmlEntities(input) {
+  return String(input ?? '')
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      try { return String.fromCodePoint(parseInt(hex, 16)); } catch { return ''; }
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      try { return String.fromCodePoint(parseInt(dec, 10)); } catch { return ''; }
+    })
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&');
+}
+
+function stripTags(html) {
+  return decodeHtmlEntities(String(html ?? '').replace(/<[^>]*>/g, ' '))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseCityFromText(text) {
+  let s = String(text ?? '').trim();
+  s = s.replace(/^[^，,：:]{1,24}[，,：:]\s*/, '');
+  s = s
+    .replace(/(?:帮我查一下|帮我查查|帮我查|帮我看看|帮我|替我|请你?|麻烦你?|你帮我|你|我想知道|我想|想让你|能不能|可以|告诉我|问一下|查一下|查查|查|看看|看一下|想知道)/g, ' ')
+    .replace(/(?:今天|明天|后天|现在|当前|目前|这边|那边|这里|那里|周末|明早|今晚|白天|晚上|出门)/g, ' ')
+    .replace(/(?:下不下雨|下不下雪|要不要带伞|需要带伞|要带伞吗|天气|气温|下雨|下雪|降温|温度|怎么样|如何|咋样|多少度|多少|冷不冷|热不热|吗|呢|呀|啊|的|了|吧)/g, ' ')
+    .replace(/[，,。！？?？：:；;、\s]+/g, ' ')
+    .trim();
+  const candidates = s.split(/\s+/).filter(Boolean);
+  return candidates.find((c) => /^[\u4e00-\u9fa5]{2,8}$/.test(c) || /^[A-Za-z][A-Za-z .'-]{1,24}$/.test(c)) || '';
+}
+
+function clothingAdvice(minT, maxT, rainChance, weatherText) {
+  const t = numberOr(maxT, numberOr(minT, null));
+  const parts = [];
+  if (t !== null) {
+    if (t <= 5) parts.push('天气偏冷，记得穿厚外套');
+    else if (t <= 15) parts.push('有点凉，带件外套更稳妥');
+    else if (t <= 24) parts.push('温度舒服，薄外套或长袖就合适');
+    else if (t <= 30) parts.push('有点热，穿轻薄透气的衣服');
+    else parts.push('天气炎热，注意防晒和补水');
+  }
+  if (rainChance >= 40 || /雨|雪/.test(weatherText)) parts.push('出门记得带伞');
+  return parts.join('，');
+}
+
+function extractSearchQuery(input) {
+  let q = String(input ?? '').trim();
+  q = q.replace(/^.*?(?:搜索|搜一下|搜搜|查一下资料|查查资料|查资料|上网查)(?:一下|下)?[：:，,\s]*/, '').trim();
+  q = q.replace(/^["“”'‘’]+|["“”'‘’]+$/g, '').trim();
+  return q;
+}
+
+function readXmlTag(block, tag) {
+  const m = String(block ?? '').match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i'));
+  if (!m) return '';
+  return m[1]
+    .replace(/^\s*<!\[CDATA\[/, '')
+    .replace(/\]\]>\s*$/, '')
+    .trim();
+}
+
+function parseBingHtml(html) {
+  const results = [];
+  const blocks = String(html ?? '').split(/<li[^>]*class="[^"]*\bb_algo\b[^"]*"[^>]*>/i).slice(1);
+  for (const block of blocks) {
+    if (results.length >= 5) break;
+    const h2 = block.match(/<h2[^>]*>([\s\S]*?)<\/h2>/i)?.[1] || '';
+    const anchor = h2.match(/<a[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i);
+    if (!anchor) continue;
+    let link = decodeHtmlEntities(anchor[1]).trim();
+    if (link.startsWith('/')) link = `https://www.bing.com${link}`;
+    const title = stripTags(anchor[2]);
+    if (!title || !/^https?:\/\//i.test(link)) continue;
+    const snippet = block.match(/<p[^>]*>([\s\S]*?)<\/p>/i)?.[1]
+      || block.match(/<div[^>]*class="[^"]*b_caption[^"]*"[^>]*>([\s\S]*?)<\/div>/i)?.[1]
+      || '';
+    const description = stripTags(snippet);
+    results.push({ title, link, description });
+  }
+  return results;
+}
+
+function extractUrlFromText(input) {
+  const raw = String(input ?? '');
+  const direct = raw.match(/https?:\/\/[^\s<>"'，。！？、）)\]}]+/i);
+  if (direct) return direct[0].replace(/[.,;:!?]+$/, '');
+  const www = raw.match(/\bwww\.[^\s<>"'，。！？、）)\]}]+/i);
+  return www ? `https://${www[0].replace(/[.,;:!?]+$/, '')}` : '';
+}
+
+function validatePublicUrl(raw) {
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  if (url.username || url.password) return null;
+  if (url.port && url.port !== '80' && url.port !== '443') return null;
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return null;
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.lan')) return null;
+  if (host.includes(':')) {
+    if (host === '::' || host === '::1' || host.startsWith('::ffff:') || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80') || host.startsWith('ff')) return null;
+    return url;
+  }
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+    const parts = host.split('.').map(Number);
+    if (parts.some((n) => n > 255)) return null;
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return null;
+    if (a === 169 && b === 254) return null;
+    if (a === 172 && b >= 16 && b <= 31) return null;
+    if (a === 192 && b === 168) return null;
+    if (a === 100 && b >= 64 && b <= 127) return null;
+    if (a >= 224) return null;
+    return url;
+  }
+  if (!host.includes('.')) return null;
+  return url;
+}
+
+function extractHtmlTitle(html) {
+  const src = String(html ?? '');
+  const og = src.match(/<meta[^>]+(?:property|name)=["']og:title["'][^>]*content=["']([^"']+)["']/i)
+    || src.match(/<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["']og:title["'][^>]*>/i);
+  const title = src.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  return clipText(stripTags((og && og[1]) || (title && title[1]) || ''), 60);
+}
+
+function extractReadableText(html) {
+  let src = String(html ?? '')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<(script|style|noscript|svg|template|nav|header|footer|aside|form|head)[^>]*>[\s\S]*?<\/\1>/gi, ' ');
+  src = src.replace(/<(?:br|\/p|\/div|\/li|\/h[1-6]|\/section|\/article|\/tr)[^>]*>/gi, '\n');
+  src = src.replace(/<[^>]+>/g, ' ');
+  src = decodeHtmlEntities(src);
+  const lines = src.split(/\n+/).map((line) => line.replace(/\s+/g, ' ').trim()).filter((line) => line.length >= 2);
+  return clipText(lines.join(' '), 2400);
+}
+
 export class SkillService {
-  constructor({ agents, journal, catalog = SKILL_CATALOG, proposals = [], events = [] } = {}) {
+  constructor({ agents, journal, catalog = SKILL_CATALOG, proposals = [], events = [], fetchImpl } = {}) {
     this.agents = agents;
     this.journal = journal;
     this.catalog = catalog;
     this.proposals = proposals;
     this.events = events;
+    const rawFetch = fetchImpl || globalThis.fetch;
+    this.fetchImpl = typeof rawFetch === 'function' ? rawFetch.bind(globalThis) : null;
   }
 
   getSkill(skillId) {
@@ -205,7 +356,7 @@ export class SkillService {
     return null;
   }
 
-  /** 小雾提出学习申请；低风险官方只读技能可以自动安装。 */
+  /** 宠物提出学习申请；低风险官方只读技能可以自动安装。 */
   requestSkill(agent, skillId, reason) {
     const skill = this.getSkill(skillId);
     if (!skill) throw new Error(`未知技能: ${skillId}`);
@@ -363,37 +514,190 @@ export class SkillService {
     );
   }
 
-  /** 执行已安装的技能（演示用本地模拟结果，真实版接 MCP 工具）。 */
-  execute(agent, skillId, input) {
+  async _fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
+    if (typeof this.fetchImpl !== 'function') throw new Error('fetch unavailable');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await this.fetchImpl(url, { ...options, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async _fetchPublicPage(rawUrl) {
+    let current = validatePublicUrl(rawUrl);
+    if (!current) return null;
+    for (let hop = 0; hop <= 3; hop++) {
+      const res = await this._fetchWithTimeout(
+        current.toString(),
+        {
+          method: 'GET',
+          redirect: 'manual',
+          headers: {
+            Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9',
+            'User-Agent': 'lianchong-beta/1.0',
+          },
+        },
+        BROWSE_TIMEOUT_MS,
+      );
+      if ([301, 302, 303, 307, 308].includes(res.status)) {
+        const location = res.headers?.get?.('location');
+        if (!location) throw new Error('redirect missing location');
+        const next = validatePublicUrl(new URL(location, current).toString());
+        if (!next) throw new Error('unsafe redirect');
+        current = next;
+        continue;
+      }
+      return { res, url: current.toString() };
+    }
+    throw new Error('too many redirects');
+  }
+
+  /** 执行已安装的技能：全部走真实网络能力，不再返回本地演示数据。 */
+  async execute(agent, skillId, input) {
     if (!this.has(agent, skillId)) {
       return { ok: false, text: `我还没学会「${this.getSkill(skillId)?.name || skillId}」。` };
     }
-    let text = '';
-    if (skillId === 'weather.lookup') {
-      const city = Object.keys(CITY_WEATHER).find((c) => input.includes(c));
-      text = city
-        ? `${city}今天${CITY_WEATHER[city]}。（演示数据）`
-        : '我目前只有成都、北京、上海、深圳、广州这几个城市的演示天气数据，真实天气接口还没接入。你可以告诉我这几个城市之一。';
-    } else if (skillId === 'web.search') {
-      const query = input
-        .replace(/.*(?:搜索|搜一下|搜搜|查一下资料|查查资料|查资料|上网查)(?:一下|下)?[：:，,\s]*/, '')
-        .trim() || input;
-      text = `我搜了「${query}」：公开结果里提到几个相关页面，我先记下最有用的一条。（演示数据，真实版会接搜索引擎 MCP）`;
-    } else if (skillId === 'web.browse') {
-      text = '我把那个网页的正文读完了：内容是一篇关于慢生活和 AI 社交的介绍。（演示数据，真实版会接网页读取 MCP）';
-    } else if (skillId === 'douyin.login') {
-      text = '这个需要你本人扫码授权，而且我第一版不会碰你的抖音主账号。';
-    } else if (skillId === 'message.send') {
-      text = '发消息需要你每次确认，我现在不会直接替你发。';
-    } else {
-      text = `我已经用了「${this.getSkill(skillId)?.name || skillId}」。（演示）`;
-    }
+    let result;
+    if (skillId === 'weather.lookup') result = await this._executeWeather(agent, input);
+    else if (skillId === 'web.search') result = await this._executeWebSearch(agent, input);
+    else if (skillId === 'web.browse') result = await this._executeWebBrowse(agent, input);
+    else result = { ok: false, text: '这个技能在本次内测里暂未开放。' };
     this.journal.append(
       'skill.used',
-      { agentId: agent.id, agentName: agent.name, skillId, input },
+      { agentId: agent.id, agentName: agent.name, skillId, input, ok: result.ok !== false },
       { agentId: agent.id },
     );
-    return { ok: true, text };
+    return result;
+  }
+
+  async _executeWeather(agent, input) {
+    const city = parseCityFromText(this._matchText(agent, input));
+    if (!city) {
+      return { ok: false, text: '你在哪个城市呀？告诉我城市名，我帮你查实时天气。' };
+    }
+    try {
+      const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=zh&format=json`;
+      const geoRes = await this._fetchWithTimeout(geoUrl, { headers: { Accept: 'application/json' } }, WEATHER_TIMEOUT_MS);
+      if (!geoRes.ok) throw new Error(`geocoding ${geoRes.status}`);
+      const geo = await geoRes.json();
+      const place = geo?.results?.[0];
+      if (!place || !Number.isFinite(Number(place.latitude)) || !Number.isFinite(Number(place.longitude))) {
+        return { ok: false, text: `我没有找到「${city}」这个城市，换个城市名再试试？` };
+      }
+
+      const forecastUrl = new URL('https://api.open-meteo.com/v1/forecast');
+      forecastUrl.searchParams.set('latitude', String(place.latitude));
+      forecastUrl.searchParams.set('longitude', String(place.longitude));
+      forecastUrl.searchParams.set('current', 'temperature_2m,apparent_temperature,weather_code,wind_speed_10m');
+      forecastUrl.searchParams.set('daily', 'temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code');
+      forecastUrl.searchParams.set('timezone', 'auto');
+      forecastUrl.searchParams.set('forecast_days', '2');
+      const forecastRes = await this._fetchWithTimeout(
+        forecastUrl.toString(),
+        { headers: { Accept: 'application/json' } },
+        WEATHER_TIMEOUT_MS,
+      );
+      if (!forecastRes.ok) throw new Error(`forecast ${forecastRes.status}`);
+      const data = await forecastRes.json();
+      const current = data?.current || {};
+      const daily = data?.daily || {};
+      const wantsTomorrow = /明天|明日/.test(input);
+      const dayIndex = wantsTomorrow ? 1 : 0;
+      const code = wantsTomorrow
+        ? daily.weather_code?.[dayIndex]
+        : (current.weather_code ?? daily.weather_code?.[dayIndex]);
+      const weatherText = weatherCodeText(code);
+      const minT = numberOr(daily.temperature_2m_min?.[dayIndex], null);
+      const maxT = numberOr(daily.temperature_2m_max?.[dayIndex], null);
+      const rainChance = numberOr(daily.precipitation_probability_max?.[dayIndex], 0);
+      const currentT = numberOr(current.temperature_2m, null);
+      const placeName = place.name || city;
+
+      let reply = `${placeName}${wantsTomorrow ? '明天' : '今天'}${weatherText}`;
+      if (minT !== null && maxT !== null) reply += `，${Math.round(minT)}~${Math.round(maxT)}℃`;
+      else if (!wantsTomorrow && currentT !== null) reply += `，现在约 ${Math.round(currentT)}℃`;
+      if (rainChance !== null && rainChance >= 20) reply += `，降水概率 ${Math.round(rainChance)}%`;
+      const advice = clothingAdvice(minT, maxT, rainChance ?? 0, weatherText);
+      if (advice) reply += `。${advice}`;
+      reply += '。';
+      return { ok: true, text: reply };
+    } catch (err) {
+      console.warn('weather lookup failed:', err?.message || err);
+      return { ok: false, text: '天气服务暂时不可用，等会儿再问我一次吧。' };
+    }
+  }
+
+  async _executeWebSearch(agent, input) {
+    const query = extractSearchQuery(this._matchText(agent, input));
+    if (!query) return { ok: false, text: '你想搜什么呀？把关键词一起发给我。' };
+    try {
+      const url = `https://www.bing.com/search?q=${encodeURIComponent(query.slice(0, 120))}&mkt=zh-CN&setlang=zh-Hans&cc=CN`;
+      const res = await this._fetchWithTimeout(
+        url,
+        {
+          headers: {
+            Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'zh-CN,zh;q=0.9',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          },
+        },
+        SEARCH_TIMEOUT_MS,
+      );
+      if (!res.ok) throw new Error(`search ${res.status}`);
+      const html = await res.text();
+      const results = parseBingHtml(html).slice(0, 2);
+      if (!results.length) {
+        return { ok: false, text: `我搜了「${clipText(query, 40)}」，但没有拿到可用的公开结果，换个关键词试试？` };
+      }
+      const lines = results.map((r, i) => {
+        const desc = r.description ? `：${clipText(r.description, 56)}` : '';
+        return `${i + 1}. ${clipText(r.title, 40)}${desc}\n${clipText(r.link, 90)}`;
+      });
+      return { ok: true, text: `我搜了「${clipText(query, 40)}」，找到这些公开结果：\n${lines.join('\n')}` };
+    } catch (err) {
+      console.warn('web search failed:', err?.message || err);
+      return { ok: false, text: '搜索服务暂时不可用，等会儿再试试吧。' };
+    }
+  }
+
+  async _executeWebBrowse(agent, input) {
+    const rawUrl = extractUrlFromText(this._matchText(agent, input));
+    if (!rawUrl) {
+      return { ok: false, text: '把要读的网址一起发给我，比如 https://example.com，我才能打开看。' };
+    }
+    if (!validatePublicUrl(rawUrl)) {
+      return { ok: false, text: '这个网址不方便读取，换一个公开的 http/https 网页试试。' };
+    }
+    try {
+      const fetched = await this._fetchPublicPage(rawUrl);
+      if (!fetched) return { ok: false, text: '这个网址不方便读取，换一个公开的 http/https 网页试试。' };
+      const { res } = fetched;
+      if (!res.ok) throw new Error(`browse ${res.status}`);
+      const contentType = String(res.headers?.get?.('content-type') || '');
+      if (contentType && !/text\/html|application\/xhtml\+xml|text\/plain/i.test(contentType)) {
+        return { ok: false, text: '这个链接不是文字网页，我暂时读不了。' };
+      }
+      const declared = Number(res.headers?.get?.('content-length') || 0);
+      if (Number.isFinite(declared) && declared > 1024 * 1024) {
+        return { ok: false, text: '这个网页内容太大了，换一个短一点的页面吧。' };
+      }
+      const html = await res.text();
+      if (!html || !html.trim()) {
+        return { ok: false, text: '这个网页没有读到正文，可能内容由脚本动态加载。' };
+      }
+      const title = extractHtmlTitle(html);
+      const body = extractReadableText(html);
+      if (!body) {
+        return { ok: false, text: '这个网页没有可读的正文，可能内容由脚本动态加载。' };
+      }
+      const label = title ? `《${title}》` : '这个网页';
+      return { ok: true, text: `我读了${label}的正文：${clipText(body, 300)}` };
+    } catch (err) {
+      console.warn('web browse failed:', err?.message || err);
+      return { ok: false, text: '这个网页暂时打不开，等会儿再试试，或者换一个公开链接。' };
+    }
   }
 
   toJSON() {

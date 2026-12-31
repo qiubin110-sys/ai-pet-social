@@ -211,10 +211,20 @@ export function createApp(options = {}) {
     journal,
     catalog: SKILL_CATALOG,
     proposals: saved?.proposals || [],
+    fetchImpl: options.fetchImpl || globalThis.fetch,
   });
-  // 清掉不再存在的角色留下的技能申请
+  // 清掉不再存在的角色留下的技能申请，以及已下架技能（如内测暂未开放的账号类技能）的旧申请/旧安装记录
   for (let i = skills.proposals.length - 1; i >= 0; i--) {
-    if (!agents.has(skills.proposals[i].agentId)) skills.proposals.splice(i, 1);
+    const proposal = skills.proposals[i];
+    if (!proposal || !agents.has(proposal.agentId) || !skills.getSkill(proposal.skillId)) {
+      skills.proposals.splice(i, 1);
+    }
+  }
+  const validSkillIds = new Set([...CORE_SKILL_IDS, ...SKILL_CATALOG.map((s) => s.id)]);
+  for (const agent of agents.values()) {
+    if (Array.isArray(agent.skills)) {
+      agent.skills = agent.skills.filter((id) => validSkillIds.has(id));
+    }
   }
   const chatLog = saved?.chatLog || [];
   const pet = new PetService({ agents, journal, provider, skills, chatLog });

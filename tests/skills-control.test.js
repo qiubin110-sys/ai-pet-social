@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/app.js';
 import { createServer } from '../src/server.js';
+import { makeSkillFetchStub } from './helpers/skill-fetch-stub.js';
 
 const fakeProvider = {
   name: 'fake',
@@ -15,7 +16,12 @@ const fakeProvider = {
 };
 
 function newApp() {
-  const app = createApp({ persist: false, turnDelayMs: 0, maxTurns: 6 });
+  const app = createApp({
+    persist: false,
+    turnDelayMs: 0,
+    maxTurns: 6,
+    fetchImpl: makeSkillFetchStub().fetchImpl,
+  });
   app.completeOnboarding({
     petName: '团子',
     avatar: '🐱',
@@ -114,8 +120,9 @@ test('技能学习与取消：需要授权的技能先申请，可取消申请�
   assert.ok(!app.snapshot().owner.skills.some((s) => s.id === 'web.browse'));
 
   const notInstalled = app.revokeSkill('message.send');
-  assert.equal(notInstalled.notInstalled, true);
-  assert.equal(notInstalled.removed, false);
+  assert.equal(notInstalled, null);
+  assert.equal(app.learnSkill('douyin.login'), null);
+  assert.equal(app.revokeSkill('message.send'), null);
 
   assert.equal(app.learnSkill('core.chat'), null);
   assert.equal(app.revokeSkill('core.chat'), null);

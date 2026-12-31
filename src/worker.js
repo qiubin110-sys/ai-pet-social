@@ -120,7 +120,7 @@ function createRuntimeApp(env, initialState) {
   const store = new MemoryStore(initialState);
   const app = createApp({
     store,
-    provider: createProvider(env),
+    provider: createProvider(env, { allowMock: false }),
     env,
     turnDelayMs: 0,
     maxTurns: Number(env.ROOM_MAX_TURNS || 6),
@@ -178,7 +178,7 @@ export default {
 
     const method = request.method;
     const userStore = new D1UserStore(env.DB);
-    const sharedProvider = createProvider(env);
+    const sharedProvider = createProvider(env, { allowMock: false });
     const rateLimiter = createRateLimiter({
       limits: resolveRateLimits(env),
       consume: (key, limit, windowMs) => userStore.consumeRateLimit(key, limit, windowMs),

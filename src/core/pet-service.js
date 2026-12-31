@@ -74,8 +74,10 @@ export class PetService {
       const proposal = this.skills.requestSkill(agent, gap.skill.id, reason);
       if (proposal && proposal.status === 'approved') {
         // 低风险技能自动学会后直接把这一问答完，不要只回报「学会了」让主人再问一遍
-        const result = this.skills.execute(agent, gap.skill.id, clean);
-        const reply = `我顺手学会了「${gap.skill.name}」，先帮你用了一下：${result.text}`;
+        const result = await this.skills.execute(agent, gap.skill.id, clean);
+        const reply = result.ok === false
+          ? `我顺手学会了「${gap.skill.name}」，不过刚才试的时候没成功：${result.text}`
+          : `我顺手学会了「${gap.skill.name}」，先帮你用了一下：${result.text}`;
         return this._reply(agent, reply, { learnedSkill: gap.skill, usedSkill: gap.skill, proposal });
       }
       if (proposal) {
@@ -87,11 +89,11 @@ export class PetService {
     // 2. 已经学会的技能：只在主人明确请求时使用，直接回答结果，不反复播报「我学会了」
     const installed = skipSkills ? null : this.skills.matchInstalled(agent, clean);
     if (installed) {
-      const result = this.skills.execute(agent, installed.id, clean);
+      const result = await this.skills.execute(agent, installed.id, clean);
       return this._reply(agent, result.text, { usedSkill: installed });
     }
 
-    // 3. 普通聊天：交给模型（MVP 默认是离线演示引擎）
+    // 3. 普通聊天：交给模型生成回复（云端用真实模型；MockProvider 只用于本地测试）
     // 本地规则没命中时，并行做一次语义分类兜底；不额外增加普通聊天的等待时间。
     const chatPromise = Promise.resolve()
       .then(() => this.provider.chatOwner({ agent, text: clean, history, memories }))
