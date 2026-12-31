@@ -388,6 +388,7 @@ export default {
           notes: APP_VERSION.notes,
           releasedAt: APP_VERSION.releasedAt,
           apkUrl: new URL(APP_VERSION.apkPath, url.origin).toString(),
+          apkSha256: APP_VERSION.apkSha256 || '',
         });
       }
 

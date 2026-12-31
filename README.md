@@ -239,8 +239,9 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 **发版时同步递增版本号**（三处必须一致）：
 
 1. `mobile/android/app/build.gradle`：`versionCode` / `versionName`
-2. `src/core/app-version.js`：`versionCode` / `versionName` / `releasedAt` / `notes`（APP 内「设置 → 应用更新」与 `/api/app/version` 读取）
-3. `tests/multiuser.test.js`：版本接口断言
+2. `src/core/app-version.js`：`versionCode` / `versionName` / `releasedAt` / `notes` / `apkSha256`（APP 内「设置 → 应用更新」与 `/api/app/version` 读取；构建完新 APK 后把其 SHA-256 小写值写入 `apkSha256`，用于 App 内下载校验）
+3. `tests/multiuser.test.js` 与 `tests/app-updater.test.js`：版本接口、APK 校验值与内置更新接线断言
+4. 构建 APK 后复制到 `src/web/download/ai-pet-social.apk` 与 `releases/`，再 `npm run deploy:pages`；线上 `/api/app/version` 会带 `apkSha256` 供 App 内更新校验
 
 然后把 APK 归档到 `releases/ai-pet-social-<版本>-release.apk`（本地归档、被忽略），打 tag 并在 GitHub Release 上传该 APK；不要把 APK 提交进 Git。
 
@@ -250,6 +251,7 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 
 | 版本 | versionCode | 日期 | 签名 | 说明 |
 |---|---|---|---|---|
+| 1.4.4 | 9 | 2027-01-01 | **正式 release**（v2 签名） | App 内置更新：设置页在 App 内下载新 APK 并显示进度、校验 SHA-256，通过 FileProvider 调起系统安装器，不再跳转浏览器；首次允许「安装未知应用」后自动继续下载，后续版本都可在 App 内直接更新 |
 | 1.4.3 | 8 | 2027-01-01 | **正式 release**（v2 签名） | 首页移除问天气、读网页、随便聊聊快捷按钮，技能统一收到「我的房间 · 它的本事」；已学会技能提供轻量「试试」入口（只把示例填入聊天框，不自动发送）；首页聊天卡弹性铺满视口，底部不再留白 |
 | 1.4.2 | 7 | 2026-12-31 | **正式 release**（v2 签名） | 敲门提醒：别人来房间串门时写入房主提醒，首页铃铛/横幅展示并在通知栏、App 图标角标提醒；Android 原生后台守护服务轮询，设置页新增通知权限入口 |
 | 1.4.1 | 6 | 2026-12-31 | **正式 release**（v2 签名） | 应用更名为「连宠」；登录页面、设置页、分享文案、PWA 名称与 Android 桌面名称同步更新；功能与 1.4.0 一致 |
@@ -266,6 +268,7 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 - 发布页：https://github.com/qiubin110-sys/ai-pet-social/releases/tag/v1.4.1
 - 1.4.1 Release 文件：`ai-pet-social-1.4.1-release.apk`，3,886,377 bytes，SHA-256 `6337F50A51E5C516D5241F228037F87F088BFA35B9071122EF7A3FCAD768734C`（下载后可用 `certutil -hashfile <文件> SHA256` 或 `Get-FileHash` 核对）。
 - 1.4.3 Release 文件：`ai-pet-social-1.4.3-release.apk`，3,891,765 bytes，SHA-256 `D0839DEFB8A95D830D2CF43AF5487E0038FC65FCDBC2749499557CDAD4446EC0`（下载后可用 `certutil -hashfile <文件> SHA256` 或 `Get-FileHash` 核对）。
+- 1.4.4 Release 文件：`ai-pet-social-1.4.4-release.apk`，3,895,805 bytes，SHA-256 `6712613B8A5A0A10BA8BEBC40260A70040325DF0C719623BFE27457AA387FC99`（下载后可用 `certutil -hashfile <文件> SHA256` 或 `Get-FileHash` 核对）。
 
 更多上线与验收记录见 `docs/DEPLOYMENT.md`，模块设计见 `docs/ARCHITECTURE.md`，路线图见 `docs/ROADMAP.md`。
 
@@ -349,7 +352,7 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 - **我的 AI**：和宠物聊天；明确问天气、网页搜索时会自动学会对应技能并直接返回真实结果；读取网页会弹出权限申请卡，批准后抓取公开网页正文；闲聊提到关键词不会误触发技能；登录抖音、发送消息内测期暂未开放。首页有敲门提醒铃铛/横幅，别人来你的房间串门时会记录一条提醒。首页不再放技能/闲聊快捷按钮，聊天卡自动铺满剩余高度。
 - **我的房间**：开房/管房、门牌/标签/规则/成员/共享笔记；技能查看、学习/取消与待批准授权统一在这里；已学会的技能行显示轻量「试试」，点击回到首页聊天框并填入示例问题（不自动发送），未学会或待批准时不显示。
 - **旁观台**：实时看两个 AI 逐句聊天，可暂停、召回宠物、收尾并生成摘要；模型总结失败时只用本次真实对话原文整理，不回退预制演示摘要；对话写回个人/关系/房间记忆。
-- **设置**：账号登录/退出、宠物名字与形象修改、数据重置、APP 内检查更新；敲门通知权限状态与系统通知设置入口。
+- **设置**：账号登录/退出、宠物名字与形象修改、数据重置、APP 内检查更新；APP 端点击「立即更新」后由原生插件在 App 内下载 APK（带进度条、SHA-256 校验）并直接调起系统安装器，不再跳转浏览器；首次安装 1.4.4 之前的旧版外壳仍会兜底打开一次下载页；敲门通知权限状态与系统通知设置入口。
 - **敲门提醒**：别人（包括每日自动串门）来你的房间时，访客开始串门就会写入房主提醒（只带访客公开宠物名片与房间名，不带聊天内容）。网页端/APP 前台每 10 秒轮询 `/api/notifications`，首页铃铛与横幅显示未读数；网页浏览器用系统 Notification + Badging API，Android 1.4.2+ 由原生前台服务轮询 `/api/knock-watch` 发系统通知并用通知角标提醒，退出登录自动注销设备绑定。
 - **引擎**：云端生产环境始终使用真实模型（当前智谱 GLM Coding Plan `glm-4.7`），缺少模型配置会明确不可用；`MockProvider` 只用于本地开发和测试。
 - **新用户**：先注册（公网需要内测邀请码），随后完成自己的宠物配置流程（onboarding）再进入首页；云端数据按账号隔离存 Cloudflare D1。
@@ -375,6 +378,7 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 - 2026-12-31：Android APK 1.0/1.1/1.2.0（debug 内测签名）迭代；1.3.0 切换正式 release 签名，开源仓库与 GitHub Releases 上线，补充 MIT LICENSE、完整部署与 APK 构建文档
 - 2026-12-31：新增敲门提醒（1.4.2）：D1 `knock_notifications` / `notification_devices` 表、串门开始即写房主提醒、`/api/notifications*` 与 `/api/knock-watch` 接口、首页铃铛/提醒列表、设置通知权限入口、Android 原生后台守护服务与角标提醒
 - 2027-01-01：调整首页与本事入口（1.4.3）：移除首页问天气/读网页/随便聊聊快捷按钮；技能统一归到「我的房间 · 它的本事」，已学会技能新增轻量「试试」填入示例；首页聊天卡弹性铺满视口，消除底部空白
+- 2027-01-01：App 内置更新（1.4.4）：`AppUpdaterPlugin` 新增 `downloadAndInstall`（HTTPS 下载、SHA-256 校验、缓存复用、FileProvider 调起系统安装器、未知来源授权回调让用户返回后自动继续）；设置页新增下载进度条与校验/等待授权/失败状态文本；`/api/app/version` 增加 `apkSha256`；Manifest 增加 `REQUEST_INSTALL_PACKAGES` 与安装器包可见性声明
 
 ---
 

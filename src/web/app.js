@@ -40,6 +40,8 @@
   var latestRelease = null;
   var updateCheckBusy = false;
   var autoUpdateChecked = false;
+  var updateListenerBound = false;
+  var updateInstall = { phase: 'idle', progress: 0, downloaded: 0, total: 0, message: '' };
   var knockPollTimer = null;
   var knockPollBusy = false;
   var knockInitialized = false;
@@ -270,6 +272,7 @@
     latestRelease = null;
     updateCheckBusy = false;
     autoUpdateChecked = false;
+    updateInstall = { phase: 'idle', progress: 0, downloaded: 0, total: 0, message: '' };
     dailyTriggered = false;
     dailyBusy = false;
     watchRoomMeta = null;
@@ -2606,9 +2609,53 @@
     return null;
   }
 
+  function resetUpdateInstallState() {
+    updateInstall = { phase: 'idle', progress: 0, downloaded: 0, total: 0, message: '' };
+  }
+
+  function updateInstallBusy() {
+    var phase = updateInstall && updateInstall.phase;
+    return phase === 'preparing' || phase === 'permission' || phase === 'downloading' || phase === 'verifying';
+  }
+
+  function formatUpdateBytes(bytes) {
+    var n = Number(bytes) || 0;
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+    if (n >= 1024) return Math.round(n / 1024) + ' KB';
+    return n + ' B';
+  }
+
+  function bindUpdateProgressListener(plug) {
+    if (updateListenerBound || !plug || typeof plug.addListener !== 'function') return;
+    updateListenerBound = true;
+    try {
+      Promise.resolve(plug.addListener('downloadProgress', function (ev) {
+        if (!ev) return;
+        if (ev.phase === 'permission') {
+          updateInstall.phase = 'permission';
+        } else if (ev.phase === 'verifying') {
+          updateInstall.phase = 'verifying';
+          updateInstall.progress = 100;
+        } else if (ev.phase === 'downloading') {
+          updateInstall.phase = 'downloading';
+          updateInstall.progress = Number(ev.progress);
+          if (!isFinite(updateInstall.progress)) updateInstall.progress = -1;
+          updateInstall.downloaded = Number(ev.downloaded) || 0;
+          updateInstall.total = Number(ev.total) || 0;
+        } else {
+          return;
+        }
+        renderUpdateStatus();
+      })).catch(function () {});
+    } catch (e) {
+      updateListenerBound = false;
+    }
+  }
+
   function detectAppInfo() {
     appInfo.native = isNativeApp();
     var plug = getAppUpdaterPlugin();
+    if (appInfo.native && plug) bindUpdateProgressListener(plug);
     if (appInfo.native && plug && typeof plug.getInfo === 'function') {
       try {
         Promise.resolve(plug.getInfo()).then(function (info) {
@@ -2633,39 +2680,94 @@
     var status = $('#updateStatus');
     var btn = $('#installUpdateBtn');
     var check = $('#checkUpdateBtn');
+    var progressWrap = $('#updateProgress');
+    var progressBar = $('#updateProgressBar');
     if (!status) return;
+    function setProgress(visible, percent, indeterminate) {
+      if (!progressWrap || !progressBar) return;
+      progressWrap.hidden = !visible;
+      progressWrap.classList.toggle('indeterminate', Boolean(visible && indeterminate));
+      progressBar.style.width = visible && !indeterminate ? Math.max(0, Math.min(100, Number(percent) || 0)) + '%' : '0%';
+    }
     if (!appInfo.native) {
       status.textContent = latestRelease && latestRelease.versionName
         ? '当前是网页版，打开页面就会自动使用最新版本（最新 v' + latestRelease.versionName + '）。'
-        : '当前是网页版，打开页面就会自动使用最新版本。';
+        : '当前是网页版，打开页面就是最新版本。';
       if (btn) btn.hidden = true;
       if (check) check.hidden = true;
+      setProgress(false, 0, false);
       return;
     }
-    if (check) check.hidden = false;
-    if (updateCheckBusy) {
+    var busy = updateInstallBusy();
+    if (check) {
+      check.hidden = false;
+      check.disabled = updateCheckBusy || busy;
+    }
+    if (updateCheckBusy && !busy) {
       status.textContent = '正在检查更新…';
       if (btn) btn.hidden = true;
+      setProgress(false, 0, false);
       return;
     }
     if (!latestRelease) {
       status.textContent = '点击检查是否有新版本。';
       if (btn) btn.hidden = true;
+      setProgress(false, 0, false);
       return;
     }
     if (updateNewer(latestRelease)) {
-      var dlUrl = latestRelease.apkUrl || '';
-      try { dlUrl = new URL(dlUrl, window.location.href).toString(); } catch (e) {}
-      status.innerHTML = '发现新版本 <b>v' + esc(latestRelease.versionName) + '</b>' +
-        (latestRelease.notes ? '<br>' + esc(latestRelease.notes) : '') +
-        (dlUrl ? '<br><a class="update-link" href="' + esc(dlUrl) + '" target="_system" rel="noopener">打开下载链接</a>' : '');
+      var versionLabel = 'v' + esc(latestRelease.versionName || '');
+      var phase = updateInstall.phase;
+      if (phase === 'permission') {
+        status.innerHTML = '发现新版本 <b>' + versionLabel + '</b><br>请允许「连宠」安装应用，返回后会自动继续下载更新。';
+        if (btn) { btn.hidden = false; btn.disabled = true; btn.textContent = '等待授权…'; }
+        setProgress(false, 0, false);
+        return;
+      }
+      if (phase === 'preparing' || phase === 'downloading' || phase === 'verifying') {
+        if (phase === 'verifying') {
+          status.innerHTML = '正在校验 <b>' + versionLabel + '</b> 安装包…';
+          if (btn) { btn.hidden = false; btn.disabled = true; btn.textContent = '校验安装包…'; }
+          setProgress(true, 100, false);
+        } else if (phase === 'downloading') {
+          var pct = Number(updateInstall.progress);
+          var known = isFinite(pct) && pct >= 0;
+          var pctText = known ? ' ' + Math.round(pct) + '%' : '';
+          var detail = updateInstall.total > 0
+            ? '（' + formatUpdateBytes(updateInstall.downloaded) + ' / ' + formatUpdateBytes(updateInstall.total) + '）'
+            : '';
+          status.innerHTML = '正在 App 内下载 <b>' + versionLabel + '</b>' + pctText + detail;
+          if (btn) { btn.hidden = false; btn.disabled = true; btn.textContent = known ? '下载中 ' + Math.round(pct) + '%' : '下载中…'; }
+          setProgress(true, known ? pct : 0, !known);
+        } else {
+          status.innerHTML = '正在准备下载 <b>' + versionLabel + '</b>…';
+          if (btn) { btn.hidden = false; btn.disabled = true; btn.textContent = '准备更新…'; }
+          setProgress(true, 0, true);
+        }
+        return;
+      }
+      if (phase === 'installer') {
+        status.innerHTML = '发现新版本 <b>' + versionLabel + '</b><br>安装包已下载完成，请在弹出的系统安装界面确认安装。';
+        if (btn) { btn.hidden = false; btn.disabled = false; btn.textContent = '重新打开安装'; }
+        setProgress(true, 100, false);
+        return;
+      }
+      var newVersionHtml = '发现新版本 <b>' + versionLabel + '</b>' +
+        (latestRelease.notes ? '<br>' + esc(latestRelease.notes) : '');
+      if (phase === 'error' && updateInstall.message) {
+        newVersionHtml += '<br><span class="update-error">' + esc(updateInstall.message) + '</span>';
+      }
+      status.innerHTML = newVersionHtml;
       if (btn) {
         btn.hidden = false;
-        btn.textContent = '立即更新到 v' + latestRelease.versionName;
+        btn.disabled = false;
+        btn.textContent = '立即更新到 ' + versionLabel;
       }
+      setProgress(false, 0, false);
     } else {
       status.textContent = '当前已是最新版本' + (appInfo.versionName ? '（v' + appInfo.versionName + '）' : '') + '。';
       if (btn) btn.hidden = true;
+      setProgress(false, 0, false);
     }
   }
 
@@ -2871,9 +2973,12 @@
   }
 
   function checkUpdate(manual) {
-    if (updateCheckBusy) return;
+    if (updateCheckBusy || updateInstallBusy()) return;
     updateCheckBusy = true;
-    if (manual) renderUpdateStatus();
+    if (manual) {
+      resetUpdateInstallState();
+      renderUpdateStatus();
+    }
     api('/api/app/version').then(function (data) {
       updateCheckBusy = false;
       latestRelease = data || null;
@@ -2897,6 +3002,7 @@
   }
 
   function installUpdate() {
+    if (updateInstallBusy()) return;
     if (!latestRelease || !latestRelease.apkUrl) {
       showToast('还没有可用的新版本信息，请先检查更新');
       return;
@@ -2904,6 +3010,42 @@
     var url = latestRelease.apkUrl;
     try { url = new URL(url, window.location.href).toString(); } catch (e) {}
     var plug = getAppUpdaterPlugin();
+    if (plug && typeof plug.downloadAndInstall === 'function') {
+      bindUpdateProgressListener(plug);
+      resetUpdateInstallState();
+      updateInstall.phase = 'preparing';
+      renderUpdateStatus();
+      var payload = {
+        url: url,
+        versionName: latestRelease.versionName || '',
+        versionCode: Number(latestRelease.versionCode) || 0,
+        sha256: latestRelease.apkSha256 || '',
+      };
+      var request;
+      try {
+        request = Promise.resolve(plug.downloadAndInstall(payload));
+      } catch (e) {
+        request = Promise.reject(e);
+      }
+      request.then(function () {
+        updateInstall.phase = 'installer';
+        updateInstall.progress = 100;
+        updateInstall.message = '';
+        renderUpdateStatus();
+        showToast('安装包已下载完成，请在系统安装界面确认安装');
+      }).catch(function (err) {
+        var code = err && err.code ? String(err.code) : '';
+        var msg = err && err.message ? String(err.message) : '更新失败，请重试';
+        if (code === 'INSTALL_PERMISSION_DENIED') msg = '没有允许「连宠」安装未知应用，可再点一次更新并在设置里打开开关';
+        else if (code === 'CHECKSUM_MISMATCH' || code === 'INVALID_APK') msg = '安装包校验失败，请重试';
+        else if (code === 'BUSY') msg = '已有更新正在下载，请稍候';
+        updateInstall.phase = 'error';
+        updateInstall.message = msg;
+        renderUpdateStatus();
+        showToast(msg);
+      });
+      return;
+    }
     function fallbackOpen() {
       try {
         var a = document.createElement('a');
@@ -2917,6 +3059,8 @@
         window.open(url, '_blank');
       }
     }
+    // 1.4.3 及更早的 App 外壳还没有内置下载能力，先兜底打开下载页；装上 1.4.4 后即可 App 内直接更新
+    showToast('当前 App 外壳还不支持内置更新，正在打开下载页；升级到 1.4.4 后以后可在 App 内直接更新');
     if (plug && typeof plug.openUrl === 'function') {
       try {
         Promise.resolve(plug.openUrl({ url: url })).catch(fallbackOpen);
@@ -2926,7 +3070,6 @@
     } else {
       fallbackOpen();
     }
-    showToast('正在打开安装包下载，下载完成后按系统提示安装');
   }
 
   function bindEvents() {

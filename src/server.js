@@ -396,6 +396,7 @@ export function createServer({
           notes: APP_VERSION.notes,
           releasedAt: APP_VERSION.releasedAt,
           apkUrl: APP_VERSION.apkPath,
+          apkSha256: APP_VERSION.apkSha256 || '',
         });
       }
 
