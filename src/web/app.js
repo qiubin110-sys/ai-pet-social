@@ -25,6 +25,16 @@
   var watchRoomMeta = null;
   var watchReplay = null;
   var watchShowLive = true;
+  var watchPlayback = null;
+  // 串门直播播放器节奏：先想一会儿、逐字说出来、留出停顿，摘要最后出现
+  var WATCH_THINK_MS = 1100;
+  var WATCH_CHAR_MS = 46;
+  var WATCH_PUNCT_MS = 140;
+  var WATCH_MSG_GAP_MS = 480;
+  var WATCH_SYS_MS = 560;
+  var WATCH_SUMMARY_DELAY_MS = 800;
+  var WATCH_SUMMARY_HOLD_MS = 1600;
+  var WATCH_FINISH_IDLE_MS = 700;
   var roomTab = 'mine';
   var settingsReturnView = 'home';
   var drawerOpen = false;
@@ -442,6 +452,9 @@
     lastKnockBadgeCount = -1;
     knockPanelOpen = false;
     pollBusy = false;
+    paused = false;
+    pendingQueue = [];
+    stopWatchPlayback();
     state = null;
     settingsAvatar = null;
     settingsNameSynced = null;
@@ -1947,7 +1960,9 @@
   function getLiveRoomInfo() {
     if (!state) return null;
     var room = activeRoomId ? getRoom(activeRoomId) : getActiveRoom();
-    var chatting = !!(state.activeChatting || (room && room.status === 'chatting') || (visiting && activeRoomId));
+    var playbackRoomId = activeRoomId || (room && room.id) || '';
+    var playbackLive = !!(watchPlayback && !watchPlayback.finished && watchPlayback.roomId === playbackRoomId);
+    var chatting = !!(state.activeChatting || (room && room.status === 'chatting') || (visiting && activeRoomId) || playbackLive);
     if (!chatting) return null;
     var info = resolveWatchRoomInfo();
     if (!info) {
@@ -2225,12 +2240,16 @@
     return row;
   }
 
-  function typingElement(name) {
+  function typingElement(name, mode) {
     var row = document.createElement('div');
-    row.className = 'watch-typing';
+    row.className = 'watch-typing' + (mode === 'speaking' ? ' speaking' : '');
     row.id = 'watchTyping';
-    row.innerHTML = (name ? esc(name) + ' 正在想… ' : '它们还在聊… ') +
-      '<i></i><i></i><i></i>';
+    if (mode === 'speaking') {
+      row.innerHTML = esc(name || '它') + ' 正在说话…';
+    } else {
+      row.innerHTML = (name ? esc(name) + ' 正在想… ' : '它们还在聊… ') +
+        '<i></i><i></i><i></i>';
+    }
     return row;
   }
 
@@ -2262,14 +2281,16 @@
     var emptyEl = $('#watchEmpty');
     var summaryEl = $('#watchSummary');
     if (!feed) return;
-    feed.innerHTML = '';
-    if (emptyEl) { emptyEl.hidden = true; emptyEl.innerHTML = ''; }
-    if (summaryEl) { summaryEl.hidden = true; summaryEl.innerHTML = ''; }
 
     if (watchReplay) {
+      stopWatchPlayback();
+      feed.innerHTML = '';
+      if (emptyEl) { emptyEl.hidden = true; emptyEl.innerHTML = ''; }
+      if (summaryEl) { summaryEl.hidden = true; summaryEl.innerHTML = ''; }
       paused = false;
       pendingQueue = [];
       typingAgent = null;
+      updatePauseBtn();
       if (summaryEl) summaryEl.hidden = true;
       var replayEvents = transcriptEventsForWatch();
       replayEvents.forEach(function (ev) {
@@ -2302,49 +2323,43 @@
 
     var live = getLiveRoomInfo();
     if (!live) {
+      if (watchPlayback) stopWatchPlayback();
+      feed.innerHTML = '';
       if (emptyEl) {
         emptyEl.hidden = false;
         emptyEl.innerHTML = '<div class="empty-tip">现在没有正在进行的串门。点下面让' + esc(state.owner.name) + '去朋友家串串门，串门记录会留在直播台里随时回看。</div>' +
           '<button class="primary-btn small" data-open-search="1">去串门</button>';
       }
+      if (summaryEl) { summaryEl.hidden = true; summaryEl.innerHTML = ''; }
       renderWatchHeader();
       return;
     }
 
+    var playbackRoomId = activeRoomId || live.id;
+    // 同一场直播正在慢慢播放时，快照刷新/房间重绘不能清空舞台或打断逐字输入
+    if (watchPlayback && watchPlayback.roomId === playbackRoomId && watchPlayback.mounted) {
+      reconcileWatchPlaybackFromState();
+      if (paused) pauseWatchPlayback();
+      else pumpWatchPlayback();
+      renderWatchHeader();
+      return;
+    }
+
+    stopWatchPlayback();
+    feed.innerHTML = '';
+    if (emptyEl) { emptyEl.hidden = true; emptyEl.innerHTML = ''; }
+    if (summaryEl) { summaryEl.hidden = true; summaryEl.innerHTML = ''; }
     paused = false;
     pendingQueue = [];
     typingAgent = null;
     updatePauseBtn();
 
-    var events = transcriptEventsForWatch();
-    events.forEach(function (ev) {
-      if (ev.type === 'room.typing' || ev.type === 'room.status' || ev.type === 'room.active') return;
-      var item = eventToFeedItem(ev);
-      if (!item) return;
-      var el = feedItemElement(item);
-      if (el) feed.appendChild(el);
-    });
-
-    feed.appendChild(typingElement(''));
-
-    var roomId = activeRoomId;
-    var summary = (state.summary && state.summary.roomId === roomId ? state.summary : null) || summaryFromEvents(roomId);
-    if (summary) {
-      var info = resolveWatchRoomInfo();
-      var matchedVisit = (state.visits || []).find(function (v) {
-        return v.roomId === roomId && v.summary && summary.summary && v.summary.headline === summary.summary.headline;
-      });
-      renderSummary({
-        summary: summary.summary,
-        notes: (summary.notes || (matchedVisit && matchedVisit.notes) || []),
-        roomName: (info && info.name) || (matchedVisit && matchedVisit.roomName) || '',
-        hostName: (info && info.ownerName) || (matchedVisit && matchedVisit.hostName) || '',
-        againRoomId: roomId || '',
-        againRoomName: (info && info.name) || (matchedVisit && matchedVisit.roomName) || '',
-        againOwnerName: (info && info.ownerName) || (matchedVisit && matchedVisit.hostName) || '',
-      });
-    }
+    watchPlayback = createWatchPlayback(playbackRoomId);
+    watchPlayback.mounted = true;
+    seedWatchPlayback(watchPlayback);
+    showTyping('');
     renderWatchHeader();
+    pumpWatchPlayback();
   }
 
   function renderRoomLive() {
@@ -2435,13 +2450,357 @@
     appendFeedItem({ kind: 'sys', text: text });
   }
 
-  function showTyping(name) {
+  function showTyping(name, mode) {
     var feed = $('#watchFeed');
     if (!feed) return;
     removeTyping();
-    var el = typingElement(name || '');
+    var el = typingElement(name || '', mode);
     feed.appendChild(el);
     scrollFeedToBottom();
+  }
+
+  /* ===== 串门直播播放器：思考 → 逐字说话 → 停顿 → 下一位 ===== */
+
+  function createWatchPlayback(roomId) {
+    return {
+      roomId: roomId,
+      queue: [],
+      current: null,
+      timer: null,
+      timerFn: null,
+      timerDueAt: 0,
+      timerRemaining: null,
+      lastSeq: 0,
+      mounted: false,
+      finished: false,
+      backendIdle: false,
+      finishScheduled: false,
+      waitingAgent: '',
+      thinkDoneAgent: '',
+    };
+  }
+
+  function clearWatchPlaybackTimer(pb) {
+    if (!pb) return;
+    if (pb.timer) clearTimeout(pb.timer);
+    pb.timer = null;
+    pb.timerFn = null;
+    pb.timerDueAt = 0;
+    pb.timerRemaining = null;
+  }
+
+  function stopWatchPlayback() {
+    var pb = watchPlayback;
+    if (!pb) return;
+    clearWatchPlaybackTimer(pb);
+    pb.finished = true;
+    pb.current = null;
+    pb.queue = [];
+    watchPlayback = null;
+    removeTyping();
+  }
+
+  function queuePlaybackStep(pb, ev) {
+    if (!pb || !ev || !ev.type) return;
+    var p = ev.payload || {};
+    if (ev.type === 'room.typing') {
+      pb.queue.push({ kind: 'typing', agentName: p.agentName || '它', event: ev });
+      return;
+    }
+    if (ev.type === 'message.created') {
+      var item = eventToFeedItem(ev);
+      if (item) pb.queue.push({ kind: 'message', item: item, event: ev });
+      return;
+    }
+    if (ev.type === 'room.summary') {
+      pb.queue.push({ kind: 'summary', payload: p, event: ev });
+      return;
+    }
+    if (ev.type === 'admission.requested' || ev.type === 'admission.approved' || ev.type === 'agent.entered' ||
+        ev.type === 'note.shared' || ev.type === 'agent.recalled' || ev.type === 'room.system') {
+      var sys = eventToFeedItem(ev);
+      if (sys) pb.queue.push({ kind: 'sys', item: sys, event: ev });
+    }
+  }
+
+  function enqueueWatchEvent(ev) {
+    var pb = watchPlayback;
+    if (!pb || !ev) return;
+    if (ev.payload && ev.payload.roomId && ev.payload.roomId !== pb.roomId) return;
+    if (ev.seq && ev.seq <= pb.lastSeq) return;
+    if (ev.seq && ev.seq > pb.lastSeq) pb.lastSeq = ev.seq;
+    if (pb.finishScheduled) {
+      clearWatchPlaybackTimer(pb);
+      pb.finishScheduled = false;
+    }
+    if (ev.type === 'room.status') {
+      pb.backendIdle = !!(ev.payload && ev.payload.status === 'idle');
+      return;
+    }
+    if (ev.type === 'room.active' || ev.type === 'moderation.blocked') return;
+    if (ev.type === 'room.summary') pb.backendIdle = true;
+    queuePlaybackStep(pb, ev);
+  }
+
+  function seedWatchPlayback(pb) {
+    var events = (state && state.events) || [];
+    var roomEvents = events.filter(function (e) {
+      return e && e.payload && e.payload.roomId === pb.roomId && typeof e.seq === 'number' && e.seq > 0;
+    });
+    var maxSeq = 0;
+    var lastSummarySeq = 0;
+    roomEvents.forEach(function (e) {
+      if (e.seq > maxSeq) maxSeq = e.seq;
+      if (e.type === 'room.summary' && e.seq > lastSummarySeq) lastSummarySeq = e.seq;
+    });
+    pb.lastSeq = maxSeq;
+    roomEvents
+      .filter(function (e) {
+        if (e.seq <= lastSummarySeq) return false;
+        if (e.type === 'room.status' || e.type === 'room.active' || e.type === 'moderation.blocked') return false;
+        return e.type === 'room.typing' || e.type === 'message.created' || e.type === 'room.summary' ||
+          e.type === 'admission.requested' || e.type === 'admission.approved' || e.type === 'agent.entered' ||
+          e.type === 'note.shared' || e.type === 'agent.recalled' || e.type === 'room.system';
+      })
+      .sort(function (a, b) { return a.seq - b.seq; })
+      .forEach(function (e) { queuePlaybackStep(pb, e); });
+  }
+
+  function syncWatchEventState(ev, opts) {
+    if (!ev || !ev.payload) return;
+    var p = ev.payload;
+    if (ev.type === 'note.shared' && p.note) {
+      var nr = getRoom(p.roomId);
+      if (nr) {
+        if (!nr.sharedNotes) nr.sharedNotes = [];
+        var exists = nr.sharedNotes.some(function (n) {
+          return n && (n.id === p.note.id || (n.text === p.note.text && n.ts === p.note.ts));
+        });
+        if (!exists) nr.sharedNotes.push(p.note);
+      }
+    }
+    if (ev.type === 'room.summary') {
+      if (state) {
+        state.summary = p;
+        state.activeChatting = false;
+      }
+      var sr = getRoom(p.roomId);
+      if (sr) sr.status = 'idle';
+      renderTabs();
+      if (!(opts && opts.fromSnapshot)) refreshState().catch(function () {});
+    }
+  }
+
+  function reconcileWatchPlaybackFromState() {
+    var pb = watchPlayback;
+    if (!pb || !state) return;
+    var fresh = (state.events || []).filter(function (e) {
+      return e && e.payload && e.payload.roomId === pb.roomId && typeof e.seq === 'number' && e.seq > pb.lastSeq;
+    }).sort(function (a, b) { return a.seq - b.seq; });
+    fresh.forEach(function (ev) {
+      enqueueWatchEvent(ev);
+      if (ev.type === 'note.shared' || ev.type === 'room.summary') {
+        syncWatchEventState(ev, { fromSnapshot: true });
+      }
+    });
+  }
+
+  function watchPlaybackDelay(pb, delay, fn) {
+    if (!pb || watchPlayback !== pb) return;
+    if (pb.timer) clearTimeout(pb.timer);
+    pb.timerFn = fn;
+    pb.timerDueAt = Date.now() + Math.max(0, delay);
+    pb.timerRemaining = null;
+    pb.timer = setTimeout(function () {
+      if (watchPlayback !== pb) return;
+      pb.timer = null;
+      pb.timerFn = null;
+      pb.timerDueAt = 0;
+      if (pb.finished || paused) return;
+      fn();
+    }, Math.max(0, delay));
+  }
+
+  function pauseWatchPlayback() {
+    var pb = watchPlayback;
+    if (!pb || !pb.timer) return;
+    clearTimeout(pb.timer);
+    pb.timer = null;
+    pb.timerRemaining = Math.max(0, pb.timerDueAt - Date.now());
+    pb.timerDueAt = 0;
+  }
+
+  function resumeWatchPlayback() {
+    var pb = watchPlayback;
+    if (!pb) return;
+    if (!pb.timer && pb.timerFn && pb.timerRemaining !== null) {
+      var fn = pb.timerFn;
+      var remain = pb.timerRemaining;
+      watchPlaybackDelay(pb, remain, fn);
+      return;
+    }
+    pumpWatchPlayback();
+  }
+
+  function ensureWatchIdleIndicator(pb) {
+    if (!pb) return;
+    var feed = $('#watchFeed');
+    if (!feed) return;
+    if ($('#watchTyping')) return;
+    showTyping(pb.waitingAgent || '');
+  }
+
+  function pumpWatchPlayback() {
+    var pb = watchPlayback;
+    if (!pb || pb.finished || paused || pb.timer || pb.current) return;
+    if (!pb.queue.length) {
+      if (pb.backendIdle && !pb.finishScheduled) {
+        pb.finishScheduled = true;
+        watchPlaybackDelay(pb, WATCH_FINISH_IDLE_MS, function () {
+          if (watchPlayback !== pb) return;
+          if (pb.queue.length || pb.current) {
+            pb.finishScheduled = false;
+            pumpWatchPlayback();
+            return;
+          }
+          pb.finished = true;
+          renderRoomLive();
+        });
+        return;
+      }
+      ensureWatchIdleIndicator(pb);
+      return;
+    }
+    var step = pb.queue.shift();
+    pb.current = step;
+    if (step.kind === 'typing') { startTypingStep(pb, step); return; }
+    if (step.kind === 'message') { startMessageStep(pb, step); return; }
+    if (step.kind === 'sys') { startSystemStep(pb, step); return; }
+    if (step.kind === 'summary') { startSummaryStep(pb, step); return; }
+    pb.current = null;
+    pumpWatchPlayback();
+  }
+
+  function startTypingStep(pb, step) {
+    typingAgent = step.agentName || '';
+    pb.waitingAgent = step.agentName || '';
+    showTyping(step.agentName || '');
+    watchPlaybackDelay(pb, WATCH_THINK_MS, function () {
+      if (watchPlayback !== pb) return;
+      pb.current = null;
+      pb.thinkDoneAgent = step.agentName || '';
+      pb.waitingAgent = step.agentName || '';
+      pumpWatchPlayback();
+    });
+  }
+
+  function startMessageStep(pb, step) {
+    var item = step.item || {};
+    var skipThink = !!(item.agentName && pb.thinkDoneAgent === item.agentName);
+    pb.thinkDoneAgent = '';
+    pb.waitingAgent = '';
+    if (skipThink) {
+      beginMessageTyping(pb, step);
+      return;
+    }
+    removeTyping();
+    showTyping(item.agentName || '');
+    watchPlaybackDelay(pb, WATCH_THINK_MS, function () {
+      if (watchPlayback !== pb) return;
+      beginMessageTyping(pb, step);
+    });
+  }
+
+  function beginMessageTyping(pb, step) {
+    var item = step.item || {};
+    removeTyping();
+    var el = feedItemElement(item);
+    if (!el) {
+      pb.current = null;
+      pumpWatchPlayback();
+      return;
+    }
+    var bubble = el.querySelector ? el.querySelector('.bubble') : null;
+    var text = String(item.text || '');
+    var chars = Array.from ? Array.from(text) : text.split('');
+    if (bubble) {
+      bubble.textContent = '';
+      bubble.classList.add('typing-out');
+    }
+    var feed = $('#watchFeed');
+    if (feed) feed.appendChild(el);
+    scrollFeedToBottom();
+    showTyping(item.agentName || '它', 'speaking');
+    pb.current.typing = {
+      el: el,
+      bubble: bubble,
+      agentName: item.agentName || '',
+      text: text,
+      chars: chars,
+      index: 0,
+    };
+    typeNextWatchChar(pb);
+  }
+
+  function typeNextWatchChar(pb) {
+    if (watchPlayback !== pb || !pb.current || !pb.current.typing) return;
+    var t = pb.current.typing;
+    if (t.index >= t.chars.length) {
+      if (t.bubble) {
+        t.bubble.textContent = t.text;
+        t.bubble.classList.remove('typing-out');
+      }
+      scrollFeedToBottom();
+      watchPlaybackDelay(pb, WATCH_MSG_GAP_MS, function () {
+        removeTyping();
+        pb.current = null;
+        pumpWatchPlayback();
+      });
+      return;
+    }
+    var ch = t.chars[t.index];
+    t.index += 1;
+    if (t.bubble) t.bubble.textContent = t.chars.slice(0, t.index).join('');
+    if (t.index === 1) scrollFeedToBottom();
+    var delay = WATCH_CHAR_MS;
+    if (/[，。！？、…；：,.!?;:～~—]/.test(ch)) delay += WATCH_PUNCT_MS;
+    watchPlaybackDelay(pb, delay, function () { typeNextWatchChar(pb); });
+  }
+
+  function startSystemStep(pb, step) {
+    removeTyping();
+    appendFeedItem(step.item || { kind: 'sys', text: '' });
+    watchPlaybackDelay(pb, WATCH_SYS_MS, function () {
+      pb.current = null;
+      pumpWatchPlayback();
+    });
+  }
+
+  function renderLiveSummary(p) {
+    var info = resolveWatchRoomInfo();
+    renderSummary({
+      summary: p.summary,
+      notes: p.notes || [],
+      roomName: (info && info.name) || p.roomName || '',
+      hostName: (info && info.ownerName) || '',
+      againRoomId: p.roomId || '',
+      againRoomName: (info && info.name) || p.roomName || '',
+      againOwnerName: (info && info.ownerName) || '',
+    });
+    scrollFeedToBottom();
+  }
+
+  function startSummaryStep(pb, step) {
+    removeTyping();
+    appendFeedItem({ kind: 'sys', text: '🌙 这次串门聊完了，摘要已生成' });
+    watchPlaybackDelay(pb, WATCH_SUMMARY_DELAY_MS, function () {
+      renderLiveSummary(step.payload || {});
+      watchPlaybackDelay(pb, WATCH_SUMMARY_HOLD_MS, function () {
+        pb.current = null;
+        pb.finished = true;
+        renderRoomLive();
+      });
+    });
   }
 
   function scrollWatchStageToTop() {
@@ -2676,6 +3035,9 @@
     if (ev.type === 'room.status') {
       var r = getRoom(ev.payload.roomId);
       if (r) r.status = ev.payload.status;
+      if (watchPlayback && watchPlayback.roomId === ev.payload.roomId) {
+        watchPlayback.backendIdle = ev.payload.status === 'idle';
+      }
       if (ev.payload.roomId === activeRoomId && state) {
         state.activeChatting = ev.payload.status === 'chatting';
         renderWatchHeader();
@@ -2693,74 +3055,24 @@
       renderRoomLive();
       return;
     }
-    if (paused) {
-      pendingQueue.push(ev);
+    if (watchPlayback && watchPlayback.roomId === roomId) {
+      enqueueWatchEvent(ev);
+      if (ev.type === 'note.shared' || ev.type === 'room.summary') syncWatchEventState(ev);
+      if (!paused) pumpWatchPlayback();
       return;
     }
-    applyWatchEvent(ev);
-  }
-
-  function applyWatchEvent(ev) {
-    var p = ev.payload || {};
-    switch (ev.type) {
-      case 'room.typing':
-        showTyping(p.agentName || '');
-        break;
-      case 'message.created':
-        appendFeedItem(eventToFeedItem(ev));
-        break;
-      case 'note.shared':
-        appendSystem('📝 ' + ((p.note && p.note.byName) || '它') + ' 把一条笔记放进了共享笔记');
-        var room = getRoom(p.roomId);
-        if (room && p.note) {
-          if (!room.sharedNotes) room.sharedNotes = [];
-          room.sharedNotes.push(p.note);
-          if (currentView === 'room' || currentView === 'watch') renderRoom();
-        }
-        break;
-      case 'room.summary':
-        appendSystem('🌙 这次串门聊完了，摘要已生成');
-        if (state) {
-          state.summary = p;
-          state.activeChatting = false;
-        }
-        var sr = getRoom(p.roomId);
-        if (sr) sr.status = 'idle';
-        var sinfo = resolveWatchRoomInfo();
-        renderSummary({
-          summary: p.summary,
-          notes: p.notes || [],
-          roomName: (sinfo && sinfo.name) || '',
-          hostName: (sinfo && sinfo.ownerName) || '',
-        });
-        renderWatchHeader();
-        renderTabs();
-        refreshState().catch(function () {});
-        break;
-      case 'agent.recalled':
-      case 'room.system':
-      case 'admission.requested':
-      case 'admission.approved':
-      case 'agent.entered':
-        appendFeedItem(eventToFeedItem(ev));
-        break;
-      case 'room.active':
-        break;
-      default:
-        break;
-    }
+    if (ev.type === 'note.shared' || ev.type === 'room.summary') syncWatchEventState(ev);
   }
 
   function handlePauseToggle() {
     paused = !paused;
     updatePauseBtn();
     renderWatchHeader();
-    if (!paused) {
-      var queue = pendingQueue.slice();
-      pendingQueue = [];
-      queue.forEach(function (ev) { applyWatchEvent(ev); });
-    } else {
+    if (paused) {
+      pauseWatchPlayback();
       showToast('已暂停旁观，画面先帮你停在这里');
+    } else {
+      resumeWatchPlayback();
     }
   }
 
@@ -3141,6 +3453,7 @@
     // 串门请求要等整场对话结束才返回：请求未结束前忽略再次点击，避免重复提交/重复扣次数
     if (visiting) return;
     visiting = true;
+    stopWatchPlayback();
     activeRoomId = roomId;
     if (info && info.name) {
       watchRoomMeta = { roomId: roomId, name: info.name, ownerName: info.ownerName || '朋友' };
@@ -3216,6 +3529,7 @@
     api('/api/reset', { method: 'POST', body: {} }).then(function () {
       paused = false;
       pendingQueue = [];
+      stopWatchPlayback();
       settingsAvatar = null;
       return refreshState().then(function () {
         setView('home');

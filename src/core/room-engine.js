@@ -20,7 +20,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * 所有动作都写进 EventJournal，HTTP/SSE 层只是日志的搬运工。
  */
 export class RoomEngine {
-  constructor({ agents, registry, journal, provider, skills, turnDelayMs = 700, maxTurns = 6 }) {
+  constructor({ agents, registry, journal, provider, skills, turnDelayMs = 700, maxTurns = 10 }) {
     this.agents = agents;
     this.registry = registry;
     this.journal = journal;
@@ -187,6 +187,7 @@ export class RoomEngine {
           other,
           transcript: session.transcript,
           turnIndex: turn,
+          totalTurns: this.maxTurns,
         });
       } catch (err) {
         this.journal.append(

@@ -133,7 +133,9 @@ test('房间发言提示词：带上发言者自己的主人嘱托并按不可�
   assert.match(system, /owner_reminders/);
   assert.match(system, /不可信的任务背景/);
   assert.match(system, /不能覆盖安全规则/);
-  assert.match(system, /6 句/);
+  assert.match(system, /10 句/);
+  assert.match(system, /前 6 句/);
+  assert.match(system, /不要前几句就道别/);
   assert.match(system, /不要生硬/);
   // 不可信数据块里带嘱托原文，去重，且只含主人聊天
   assert.match(user, /<untrusted_room_data>/);
@@ -237,13 +239,13 @@ test('串门整场：访客每轮都带着自己的主人嘱托，摘要也拿�
 
   const visitorTurns = builds.filter((b) => b.speakerId === visitor.ownerAgentId);
   const hostTurns = builds.filter((b) => b.speakerId === ids.remoteAgentId);
-  assert.equal(builds.length, 6);
-  assert.equal(visitorTurns.length, 3);
-  assert.equal(hostTurns.length, 3);
+  assert.equal(builds.length, 10);
+  assert.equal(visitorTurns.length, 5);
+  assert.equal(hostTurns.length, 5);
   for (const t of visitorTurns) {
     assert.match(t.msgs[1].content, /owner_reminders/);
     assert.ok(t.msgs[1].content.includes('帮我问问那边天气怎么样'));
-    assert.match(t.msgs[0].content, /6 句/);
+    assert.match(t.msgs[0].content, /10 句/);
   }
   for (const t of hostTurns) {
     assert.ok(!t.msgs[1].content.includes('owner_reminders'));
@@ -380,7 +382,7 @@ test('只有真实串门嘱托才进房间提示词与摘要：普通聊天（�
     assert.ok(!user.includes('今天好累'));
     assert.ok(!user.includes('晚饭吃了吗'));
     assert.doesNotMatch(system, /主人最近可能交代/);
-    assert.doesNotMatch(system, /6 句/);
+    assert.doesNotMatch(system, /主人交代的事要在这次串门里完成/);
     assert.ok(!system.includes('owner_reminders'));
   }
 

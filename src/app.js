@@ -209,7 +209,7 @@ export function createApp(options = {}) {
   // 纯核心单元测试未传 env，保持旧的直接执行行为，便于独立测试技能本身。
   const trustGatingEnabled = options.trustGating === true || Boolean(options.env);
   const turnDelayMs = options.turnDelayMs ?? 700;
-  const maxTurns = options.maxTurns ?? 6;
+  const maxTurns = options.maxTurns ?? 10;
   const now = typeof options.now === 'function' ? options.now : () => Date.now();
 
   const saved = options.reset || !persist ? null : store.load();

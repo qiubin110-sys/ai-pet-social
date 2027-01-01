@@ -1124,7 +1124,7 @@ if (isMain) {
     dataDir,
     port,
     turnDelayMs: Number(process.env.TURN_DELAY_MS || 700),
-    maxTurns: Number(process.env.MAX_TURNS || 6),
+    maxTurns: Number(process.env.MAX_TURNS || 10),
     inviteCode: process.env.INVITE_CODE || '',
   });
   server.on('error', (err) => {
