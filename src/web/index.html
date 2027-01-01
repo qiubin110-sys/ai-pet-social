@@ -13,13 +13,20 @@
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <link rel="stylesheet" href="./styles.css">
   <script>
-    // 提前识别原生 App（Capacitor），避免首屏闪出网页版下载入口或手机框
+    // 提前识别运行环境与设备类型，避免首屏闪出不适用的安装入口或原生 App 手机框
     try {
+      var root = document.documentElement;
       var cap = window.Capacitor;
       var nativePlatform = !!(cap && ((cap.isNativePlatform && cap.isNativePlatform()) ||
         (cap.getPlatform && cap.getPlatform() !== 'web')));
-      var standalone = !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
-      if (nativePlatform || standalone) document.documentElement.classList.add('native-app');
+      var standalone = !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+        window.navigator.standalone === true;
+      if (nativePlatform || standalone) root.classList.add('native-app');
+      var ua = navigator.userAgent || '';
+      var touchMac = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+      if (/iPhone|iPad|iPod/i.test(ua) || touchMac) root.classList.add('device-ios');
+      else if (/Android/i.test(ua)) root.classList.add('device-android');
+      if (/MicroMessenger|aweme|douyin|bytedancewebview|\bQQ\//i.test(ua)) root.classList.add('inapp-browser');
     } catch (e) {}
   </script>
 </head>
@@ -58,7 +65,30 @@
             <button type="submit" class="primary-btn auth-submit" id="authSubmit">登录</button>
           </form>
           <p class="auth-foot">每个账号拥有独立的宠物、房间和聊天记录</p>
-          <p class="auth-foot web-download-entry"><a href="/download/ai-pet-social.apk" download style="color:#8a5a44;text-decoration:underline;font-weight:600;">下载 Android 安装包（APK · 内测版）</a></p>
+          <section class="auth-install web-download-entry" id="authInstall" aria-label="安装连宠">
+            <div class="auth-install-head">
+              <span class="auth-install-ico" aria-hidden="true">📲</span>
+              <div>
+                <b>把「连宠」装到手机</b>
+                <small>装好后打开更方便，后续版本自动更新</small>
+              </div>
+            </div>
+            <p class="install-inapp-tip" id="installInAppTip">当前在微信 / 抖音内置浏览器里打开，可能无法直接下载或添加到主屏幕。请点右上角「…」选择「在浏览器中打开」。</p>
+            <div class="install-pane install-android-pane">
+              <a class="install-primary-btn" id="androidDownloadBtn" href="/download/ai-pet-social.apk" download>下载 Android 安装包（APK · 内测版）</a>
+              <p class="install-note">Android 手机下载后直接安装；以后在 App 内自动检查更新。</p>
+            </div>
+            <div class="install-pane install-ios-pane">
+              <p class="install-ios-title">iPhone 用户：添加到主屏幕使用</p>
+              <ol class="install-steps">
+                <li><span class="install-step-num">1</span><span>用 iPhone 自带的 <b>Safari</b> 打开本页面</span></li>
+                <li><span class="install-step-num">2</span><span>点底部工具栏的 <b>分享按钮</b>（方框向上箭头）</span></li>
+                <li><span class="install-step-num">3</span><span>选择 <b>「添加到主屏幕」</b>，再点右上角「添加」</span></li>
+              </ol>
+              <p class="install-note">添加后主屏幕会出现「连宠」图标，点击即可全屏使用，后续版本自动更新。</p>
+            </div>
+            <button type="button" class="install-copy-btn" id="installCopyLinkBtn">复制当前链接</button>
+          </section>
         </div>
       </div>
 

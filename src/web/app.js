@@ -33,6 +33,7 @@
   var lastToast = { msg: '', at: 0 };
   var toastTimer = null;
   var chatScrollTimer = null;
+  var installCopyTimer = null;
   var chatKeyboardOpen = false;
   var lastViewportHeight = 0;
   var fullViewportHeight = 0;
@@ -150,7 +151,8 @@
   }
 
   function syncAppEnvClass() {
-    var standalone = !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    var standalone = !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+      window.navigator.standalone === true;
     if (isNativeApp() || standalone) document.documentElement.classList.add('native-app');
   }
 
@@ -3617,6 +3619,24 @@
       authForm.addEventListener('submit', function (e) {
         e.preventDefault();
         submitAuth();
+      });
+    }
+
+    var installCopyBtn = $('#installCopyLinkBtn');
+    if (installCopyBtn) {
+      installCopyBtn.addEventListener('click', function () {
+        var btn = installCopyBtn;
+        var isIos = document.documentElement.classList.contains('device-ios');
+        copyInviteText(window.location.href).then(function (ok) {
+          if (installCopyTimer) clearTimeout(installCopyTimer);
+          btn.textContent = ok
+            ? (isIos ? '已复制，请到 Safari 粘贴打开' : '已复制当前链接 ✓')
+            : '复制失败，请手动复制地址栏链接';
+          installCopyTimer = setTimeout(function () {
+            btn.textContent = '复制当前链接';
+            installCopyTimer = null;
+          }, 2400);
+        });
       });
     }
 
