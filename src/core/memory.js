@@ -988,14 +988,14 @@ export function collectOwnerProfile(agent, { maxTraits = 5, shareableOnly = fals
 }
 
 /**
- * 判断一句话是不是主人在交代「下次串门时帮忙问/记得做」的嘱托。
+ * 判断一句话是不是主人在交代「下次串门时帮忙问/记得做/按设定互动」的嘱托。
  * 这类话要留给串门时带上，不能被「查天气」之类的技能分支提前截胡；
  * 单纯的「帮我查天气」不算嘱托，仍走原来的技能逻辑。
  */
 export function isVisitReminder(text) {
   const t = String(text || '').normalize('NFKC').trim();
   if (!t) return false;
-  const hasVisit = /(串门|去.{0,6}(房间|做客|别人家)|到.{0,6}(房间|别人家))/.test(t);
+  const hasVisit = /(串门|去.{0,8}(?:房间|做客|别人家|找|见|拜访)|到.{0,8}(?:房间|别人家|家|那里|那边)|去.{0,8}家.{0,4}(?:玩|坐|待|串门|看看|找))/.test(t);
   const hasFuture = /(下次|下回|改天|回头|待会儿?|一会儿|之后|以后|再去|明天|过几天|哪天)/.test(t);
   const hasFollowUp = /(记得|帮我|别忘|一定要|顺便|想着)/.test(t);
   const asks = /问|打听/.test(t);

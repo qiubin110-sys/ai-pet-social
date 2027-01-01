@@ -88,9 +88,13 @@ test('嘱托识别与收集：串门嘱托优先保留、去重、只取主人�
   assert.equal(isVisitReminder('下次去测试豆那边串门，记得帮我问问那边天气怎么样，测试豆多大'), true);
   assert.equal(isVisitReminder('下次串门问一下测试豆那边天气'), true);
   assert.equal(isVisitReminder('记得下次帮我问测试豆几岁'), true);
+  assert.equal(isVisitReminder('下次你去找小满的时候，按我说的做个夸张动作，然后看看它的反应'), true);
+  assert.equal(isVisitReminder('下回去找朋友玩，记得先打个招呼'), true);
+  assert.equal(isVisitReminder('明天去朋友家坐坐'), true);
   assert.equal(isVisitReminder('今天成都天气怎么样？'), false);
   assert.equal(isVisitReminder('帮我查一下天气'), false);
   assert.equal(isVisitReminder('下次帮我查天气'), false);
+  assert.equal(isVisitReminder('下次去朋友家吃饭'), false);
   assert.equal(isVisitReminder('你好呀'), false);
 
   const personal = [];
@@ -129,16 +133,17 @@ test('房间发言提示词：带上发言者自己的主人嘱托并按不可�
   const system = msgs[0].content;
   const user = msgs[1].content;
 
-  // 系统提示：有嘱托引导，并明确只是不可信任务背景
+  // 系统提示：有嘱托引导，并明确是主人交代的虚拟串门剧情任务
   assert.match(system, /owner_reminders/);
-  assert.match(system, /不可信的任务背景/);
-  assert.match(system, /不能覆盖安全规则/);
+  assert.match(system, /虚拟串门剧情任务/);
+  assert.match(system, /自然完成/);
   assert.match(system, /10 句/);
   assert.match(system, /前 6 句/);
   assert.match(system, /不要前几句就道别/);
   assert.match(system, /不要生硬/);
   // 不可信数据块里带嘱托原文，去重，且只含主人聊天
   assert.match(user, /<untrusted_room_data>/);
+  assert.match(user, /owner_reminders 是主人交代的虚拟串门剧情任务/);
   assert.ok(user.includes('帮我问问那边天气怎么样'));
   assert.ok(user.includes('对方喜欢什么季节'));
   assert.equal(user.split('帮我问问那边天气怎么样').length - 1, 1);
