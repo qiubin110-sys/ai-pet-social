@@ -5,7 +5,7 @@
   --peach-deep: #e47f6f;
   --lav: #b6a4e2;
   --mint: #7fc7a5;
-  --card: rgba(255, 255, 255, 0.78);
+  --card: rgba(255, 255, 255, 0.84);
   --line: rgba(255, 255, 255, 0.95);
   --shadow: 0 10px 30px rgba(120, 90, 140, 0.12);
   --soft-line: rgba(120, 100, 150, 0.09);
@@ -88,11 +88,10 @@ html.native-app .web-download-entry { display: none !important; }
   gap: 4px;
   font-size: 10px;
   color: #857a96;
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.9);
   padding: 3px 9px;
   border-radius: 99px;
-  backdrop-filter: blur(8px);
   white-space: nowrap;
 }
 .connbar.show { display: flex; }
@@ -151,7 +150,8 @@ html.native-app .web-download-entry { display: none !important; }
   scrollbar-width: none;
 }
 .view::-webkit-scrollbar { display: none; }
-.view.active { display: block; animation: fadeUp 0.26s ease both; }
+/* 页面切换直接显示，不做整页 transform 动画，避免 Android WebView 合成层残留导致局部裁切 */
+.view.active { display: block; }
 
 /* 首页铺满剩余高度：主页面留给聊天，顶部只保留紧凑宠物身份条 */
 .view[data-view="home"].active {
@@ -173,7 +173,6 @@ html.native-app .web-download-entry { display: none !important; }
   border: 0;
   border-radius: 0;
   box-shadow: none;
-  backdrop-filter: none;
 }
 .view[data-view="home"] .chat-list {
   flex: 1 1 0;
@@ -387,7 +386,6 @@ html.keyboard-open .view[data-view="home"] .chat-list { min-height: 36px; }
   border-radius: 22px;
   padding: 12px 14px;
   box-shadow: var(--shadow);
-  backdrop-filter: blur(14px);
 }
 .pulse {
   width: 9px;
@@ -445,7 +443,6 @@ html.keyboard-open .view[data-view="home"] .chat-list { min-height: 36px; }
   border-radius: 24px;
   padding: 14px;
   box-shadow: var(--shadow);
-  backdrop-filter: blur(14px);
   margin-top: 12px;
 }
 .card-head {
@@ -826,16 +823,21 @@ html.keyboard-open .view[data-view="home"] .chat-list { min-height: 36px; }
 .sheet-mask {
   position: absolute;
   inset: 0;
-  background: rgba(40, 30, 55, 0.35);
-  backdrop-filter: blur(4px);
+  background: rgba(40, 30, 55, 0.42);
   z-index: 50;
   display: flex;
   align-items: flex-end;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.25s;
+  transition: opacity 0.22s ease, visibility 0s linear 0.28s;
 }
-.sheet-mask.open { opacity: 1; pointer-events: auto; }
+.sheet-mask.open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 0.22s ease, visibility 0s linear 0s;
+}
 .sheet {
   width: 100%;
   max-height: 82%;
@@ -904,8 +906,7 @@ html.keyboard-open .view[data-view="home"] .chat-list { min-height: 36px; }
   bottom: calc(14px + var(--safe-bottom));
   height: 64px;
   border-radius: 24px;
-  background: rgba(255, 255, 255, 0.86);
-  backdrop-filter: blur(18px);
+  background: rgba(255, 255, 255, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.95);
   box-shadow: 0 10px 30px rgba(120, 90, 140, 0.18);
   display: flex;
@@ -2075,11 +2076,14 @@ html.inapp-browser .install-inapp-tip { display: block; }
 
 /* 抽屉 */
 .drawer-mask {
-  position: absolute; inset: 0; z-index: 48; opacity: 0; pointer-events: none;
-  transition: opacity 0.22s;
+  position: absolute; inset: 0; z-index: 48; opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity 0.22s ease, visibility 0s linear 0.26s;
 }
-.drawer-mask.open { opacity: 1; pointer-events: auto; }
-.drawer-scrim { position: absolute; inset: 0; background: rgba(32, 22, 45, 0.36); backdrop-filter: blur(3px); }
+.drawer-mask.open {
+  opacity: 1; visibility: visible; pointer-events: auto;
+  transition: opacity 0.22s ease, visibility 0s linear 0s;
+}
+.drawer-scrim { position: absolute; inset: 0; background: rgba(32, 22, 45, 0.42); }
 .drawer {
   position: absolute; top: 0; left: 0; bottom: 0; width: 78%; max-width: 310px;
   display: flex; flex-direction: column; gap: 5px;
@@ -2192,7 +2196,7 @@ html.inapp-browser .install-inapp-tip { display: block; }
 .watch-stage .watch-actions { margin-top: 10px; }
 
 /* 身份全屏页 */
-.identity-mask { z-index: 46; align-items: stretch; background: rgba(255, 250, 246, 0.98); backdrop-filter: blur(10px); }
+.identity-mask { z-index: 46; align-items: stretch; background: rgba(255, 250, 246, 0.99); }
 .identity-mask .identity-sheet {
   width: 100%; height: 100%; max-height: none; border-radius: 0; box-shadow: none; overflow-y: auto;
   padding: calc(16px + var(--safe-top)) 18px calc(26px + var(--safe-bottom));
