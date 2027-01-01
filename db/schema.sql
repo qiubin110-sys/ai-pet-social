@@ -155,3 +155,17 @@ CREATE TABLE IF NOT EXISTS notification_devices (
 );
 
 CREATE INDEX IF NOT EXISTS idx_notification_devices_user ON notification_devices(user_id);
+
+-- 可选语义检索向量（独立于 user_states.state_json；未配置 EMBEDDING_MODEL 时表为空）
+CREATE TABLE IF NOT EXISTS memory_vectors (
+  user_id TEXT NOT NULL,
+  memory_id TEXT NOT NULL,
+  model TEXT NOT NULL DEFAULT '',
+  dim INTEGER NOT NULL DEFAULT 0,
+  vector TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, memory_id),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_memory_vectors_user ON memory_vectors(user_id);

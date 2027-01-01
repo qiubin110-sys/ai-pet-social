@@ -46,6 +46,7 @@ import {
   safeEqualString,
 } from './core/auth.js';
 import { httpError, publicErrorMessage, statusForError } from './core/errors.js';
+import { needsMemoryCompaction } from './core/memory.js';
 import { LIMITS, countChars, requireText } from './core/moderation.js';
 import {
   classifyRegistrationInvite,
@@ -185,6 +186,18 @@ export function createServer({
     return prev.then(task).finally(() => {
       release();
       if (userLocks.get(userId) === queued) userLocks.delete(userId);
+    });
+  }
+
+  function scheduleMemoryCompaction(userId) {
+    void withUserLock(userId, async () => {
+      const current = await getUserApp(userId);
+      const owner = current.agents.get(current.ownerAgentId);
+      if (!owner || !needsMemoryCompaction(owner)) return;
+      const outcome = await current.compactMemory();
+      if (outcome && outcome.compacted) current.flush();
+    }).catch((err) => {
+      console.error('memory compaction failed:', err && err.message ? err.message : err);
     });
   }
 
@@ -745,6 +758,7 @@ export function createServer({
               }
             },
           });
+          scheduleMemoryCompaction(auth.user.id);
           return json(res, 200, { ok: true, ...result });
         }
 

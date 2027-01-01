@@ -57,7 +57,9 @@ export class PetService {
 
     // 先取「发送前」的历史与相关记忆：当前这句还没入日志，避免同一条消息在模型上下文里出现两次
     const history = this.chatLog.slice(-12);
-    const memories = relevantMemories(agent, clean, 3);
+    const memories = relevantMemories(agent, clean, 3, {
+      semanticScores: options.semanticScores || null,
+    });
     const recentFeedbackSaved = history
       .slice(-8)
       .some((m) => m && m.role === 'pet' && String(m.text || '').includes(FEEDBACK_SAVED_TAIL));

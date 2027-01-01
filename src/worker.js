@@ -51,6 +51,8 @@ import {
   resolvePublicBaseUrl,
 } from './core/invite.js';
 import { resolveDailyQuota } from './core/quota.js';
+import { needsMemoryCompaction } from './core/memory.js';
+import { buildSemanticScores, createEmbeddingClient, syncMemoryVectors } from './llm/embeddings.js';
 import {
   createRateLimiter,
   enforceRateLimits,
@@ -136,6 +138,57 @@ function createRuntimeApp(env, initialState) {
   return { app, store };
 }
 
+function scheduleWaitUntil(ctx, promise) {
+  const safe = Promise.resolve(promise).catch((err) => {
+    console.error('background memory task failed:', err && err.message ? err.message : err);
+  });
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    try {
+      ctx.waitUntil(safe);
+      return;
+    } catch {
+      // fall through to detached promise
+    }
+  }
+  void safe;
+}
+
+/**
+ * 聊天回复完成并释放用户锁之后的后台记忆维护：
+ *  1) 较早的个人记忆异步归档摘要（先保存摘要再裁原文）；
+ *  2) 若配置了 embedding，增量同步 D1 memory_vectors（不塞进 state_json）并清理陈旧向量；
+ * 自己重新拿锁、重新读最新状态再写回，拿不到锁就跳过，绝不阻塞/覆盖正在进行的聊天。
+ */
+async function runMemoryMaintenance(userStore, userId, env) {
+  if (!(await userStore.acquireLock(userId, 90000))) return;
+  try {
+    const state = await userStore.loadUserState(userId);
+    if (!state || state.onboarded !== true) return;
+    const { app } = createRuntimeApp(env, state);
+    const owner = app.agents.get(app.ownerAgentId);
+    if (!owner) return;
+    if (needsMemoryCompaction(owner)) {
+      const outcome = await app.compactMemory();
+      if (outcome && outcome.compacted) {
+        await userStore.saveUserState(userId, app.serialize());
+      }
+    }
+    const embedder = createEmbeddingClient(env);
+    if (embedder) {
+      try {
+        await syncMemoryVectors({ embedder, userStore, userId, agent: owner });
+      } catch (err) {
+        // embedding 失败静默回退关键词排序，不阻断记忆维护和聊天
+        console.warn('memory vector sync skipped:', err && err.message ? err.message : err);
+      }
+    }
+  } catch (err) {
+    console.error('memory maintenance failed:', err && err.message ? err.message : err);
+  } finally {
+    await userStore.releaseLock(userId).catch(() => {});
+  }
+}
+
 /** 串行写回 D1，保证后产生的状态不会被先产生的状态覆盖。 */
 function createPersister(userStore, userId) {
   let chain = Promise.resolve();
@@ -170,7 +223,7 @@ function createPersister(userStore, userId) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     let pathname;
     try {
@@ -187,6 +240,7 @@ export default {
     const method = request.method;
     const userStore = new D1UserStore(env.DB);
     const sharedProvider = createProvider(env, { allowMock: false });
+    const embedder = createEmbeddingClient(env);
     const rateLimiter = createRateLimiter({
       limits: resolveRateLimits(env),
       consume: (key, limit, windowMs) => userStore.consumeRateLimit(key, limit, windowMs),
@@ -703,6 +757,9 @@ export default {
           const { app } = createRuntimeApp(env, initialState);
           const snapshot = app.updateOwnerMemory(body);
           await userStore.saveUserState(userId, app.serialize());
+          if (body && body.action === 'clear' && typeof userStore.clearMemoryVectors === 'function') {
+            await userStore.clearMemoryVectors(userId).catch(() => {});
+          }
           const state = await stateWithVisits(snapshot, userStore, userId);
           return jsonResponse({ ok: true, state });
         } finally {
@@ -759,6 +816,8 @@ export default {
         if (!(await userStore.acquireLock(userId, 120000))) {
           return jsonResponse({ error: '房间正在聊天中，等它们聊完再和宠物说话吧' }, 409);
         }
+        let chatPayload = null;
+        let shouldCompact = false;
         try {
           const quota = resolveDailyQuota(env);
           if (!(await userStore.consumeQuota(userId, 'chatCount', quota.chatCount))) {
@@ -772,8 +831,18 @@ export default {
             platform: fallbackPlatform,
           });
           const initialState = await userStore.loadUserState(userId);
+          // 配置了 embedding 时先算问题向量与已有记忆的语义相似度；失败静默回退到关键词+重要度+新近度
+          let semanticScores = null;
+          if (embedder) {
+            try {
+              semanticScores = await buildSemanticScores({ embedder, userStore, userId, query: cleanText });
+            } catch (err) {
+              console.warn('semantic memory recall skipped:', err && err.message ? err.message : err);
+            }
+          }
           const { app } = createRuntimeApp(env, initialState);
           const result = await app.chat(cleanText, {
+            semanticScores,
             onFeedback: async (draft) => {
               try {
                 const record = buildFeedbackRecord({
@@ -797,10 +866,15 @@ export default {
             },
           });
           await userStore.saveUserState(userId, app.serialize());
-          return jsonResponse({ ok: true, ...result });
+          shouldCompact = needsMemoryCompaction(app.agents.get(app.ownerAgentId));
+          chatPayload = { ok: true, ...result };
         } finally {
           await userStore.releaseLock(userId).catch(() => {});
         }
+        if (shouldCompact || embedder) {
+          scheduleWaitUntil(ctx, runMemoryMaintenance(userStore, userId, env));
+        }
+        return jsonResponse(chatPayload);
       }
 
       if (pathname === '/api/proposals' && method === 'GET') {

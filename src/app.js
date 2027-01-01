@@ -8,7 +8,7 @@ import { createProvider } from './llm/provider.js';
 import { JsonStore } from './store/json-store.js';
 import { httpError } from './core/errors.js';
 import { computeCompanionDays, shanghaiDay } from './core/daily.js';
-import { collectOwnerFacts, collectOwnerProfile } from './core/memory.js';
+import { collectOwnerFacts, collectOwnerProfile, compactPersonalMemory } from './core/memory.js';
 import {
   collectOwnerFactRecords,
   addManualOwnerFact,
@@ -601,6 +601,18 @@ export function createApp(options = {}) {
     return result;
   }
 
+  /** 把较早的个人记忆压缩成结构化归档；由 Worker/Node 在回复完成后异步调用，不阻塞聊天。 */
+  async function compactMemory(options = {}) {
+    const owner = agents.get(ownerAgentId);
+    if (!owner) return { compacted: false, reason: 'no_owner', archivedCount: 0 };
+    const summarize = provider && typeof provider.summarizeMemoryArchive === 'function'
+      ? (payload) => provider.summarizeMemoryArchive(payload)
+      : null;
+    const outcome = await compactPersonalMemory(owner, summarize, { nowMs: now(), ...options });
+    if (outcome && outcome.compacted) saveSoon();
+    return outcome;
+  }
+
   function completeOnboarding(input = {}) {
     input = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
     const petName = requireText(input.petName, {
@@ -948,6 +960,7 @@ export function createApp(options = {}) {
     learnSkill,
     revokeSkill,
     chat,
+    compactMemory,
     completeOnboarding,
     updatePetProfile,
     updateOwnerMemory,

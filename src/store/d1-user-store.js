@@ -596,6 +596,52 @@ export class D1UserStore {
     await this.db.prepare('UPDATE rate_limits SET count = count + 1 WHERE key = ?').bind(key).run();
     return { allowed: true, remaining: Math.max(0, limitSafe - count - 1), retryAfterSec: 0 };
   }
+
+  /** 可选语义检索向量表：独立于 user_states.state_json，按用户+记忆 id 存储。 */
+  async listMemoryVectors(userId) {
+    const res = await this.db
+      .prepare('SELECT memory_id, model, dim, vector, updated_at FROM memory_vectors WHERE user_id = ?')
+      .bind(userId)
+      .all();
+    return (res && res.results) || [];
+  }
+
+  async upsertMemoryVectors(userId, rows = []) {
+    const list = Array.isArray(rows) ? rows.filter((r) => r && r.memoryId && r.vector) : [];
+    if (!list.length) return 0;
+    const now = new Date().toISOString();
+    const stmts = list.map((row) =>
+      this.db
+        .prepare(
+          'INSERT INTO memory_vectors (user_id, memory_id, model, dim, vector, updated_at) VALUES (?, ?, ?, ?, ?, ?) ' +
+            'ON CONFLICT(user_id, memory_id) DO UPDATE SET model = excluded.model, dim = excluded.dim, ' +
+            'vector = excluded.vector, updated_at = excluded.updated_at',
+        )
+        .bind(userId, row.memoryId, String(row.model || ''), Number(row.dim) || 0, String(row.vector || ''), row.updatedAt || now),
+    );
+    if (typeof this.db.batch === 'function') {
+      await this.db.batch(stmts);
+    } else {
+      for (const stmt of stmts) await stmt.run();
+    }
+    return list.length;
+  }
+
+  async deleteMemoryVectors(userId, memoryIds = []) {
+    const ids = Array.isArray(memoryIds) ? memoryIds.filter(Boolean).slice(0, 400) : [];
+    if (!ids.length) return 0;
+    const placeholders = ids.map(() => '?').join(', ');
+    const res = await this.db
+      .prepare(`DELETE FROM memory_vectors WHERE user_id = ? AND memory_id IN (${placeholders})`)
+      .bind(userId, ...ids)
+      .run();
+    return Number(res && res.meta && res.meta.changes) || 0;
+  }
+
+  async clearMemoryVectors(userId) {
+    const res = await this.db.prepare('DELETE FROM memory_vectors WHERE user_id = ?').bind(userId).run();
+    return Number(res && res.meta && res.meta.changes) || 0;
+  }
 }
 
 /** 请求内临时存储：状态来自 D1，写回由 Worker 显式控制。 */
