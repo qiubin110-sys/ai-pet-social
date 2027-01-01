@@ -129,6 +129,7 @@
 - [x] **记忆语义检索线上启用（2027-01-01）**：Pages 生产/预览增加 Workers AI binding `AI`，生产变量增加 `EMBEDDING_MODEL=@cf/baai/bge-m3`（1024 维）；已有 2 个状态账号的 219 条个人记忆已回填 D1 `memory_vectors`；生产 `/api/health` 返回 `semanticMemory:true`、`semanticModel:"@cf/baai/bge-m3"`；`npm test` 108/108 通过并重新部署 Pages。
 - [x] **单宠五阶段补齐（2027-01-01）**：保持 1.5.0（网页端即时生效，无需重打 APK）：主动陪伴与提醒、我的空间卡片（目标/习惯/心情/共同回忆）、授权与审计控制台（L0/L1/L2 + 待确认卡 + 撤销）、低风险本地连接器（日程/备忘录 + .ics/Markdown 导出）、人格自定义 + 语音输入/朗读 + 动态形象；新增 `tests/roadmap-five.test.js`，`npm test` 117/117 通过，本地真实浏览器五阶段交互冒烟通过后部署 Pages。
 - [x] **模型切换 Adaption Qwen4 35B（2027-01-01）**：线上 GLM 出现 429 后，按要求切换到 Adaption 平台 API Key 并使用 `qwen4-35b-a3b`。`src/llm/provider.js` 新增 `LLM_REASONING_EFFORT` 透传为 `reasoning_effort`，线上设为 `none` 关闭思考，避免反馈分类等 24-token 短输出被思考过程截空；`wrangler.toml` 与 Pages 生产变量同步更新，`LLM_API_KEY` Secret 已更新，`LLM_THINKING` 置空；`npm test` 92/92 通过，生产 `/api/health` 显示 `真实模型 · qwen4-35b-a3b`，生产真实聊天 200（约 3.1 秒），临时冒烟账号已清理。
+- [x] **聊天优先信息架构重排（2027-01-01）**：保持 1.5.0（网页端即时生效，无需重打 APK）：首页只留顶部宠物身份条（头像/名字/状态）和全屏聊天，状态详情改头像弹层，待确认授权内联聊天；「我的空间」拆为二级「它的手账」（手账 / 日程与提醒，新增表单全部改 `＋` 底部弹层）；设置页改为四组摘要行 + 弹层编辑；授权与审计收回房间；底栏收成聊天 / 房间 / 设置，旁观台改成房间内回退的实时状态页；SW 缓存升级 `lianchong-v9`。新增 `tests/ui-chat-first.test.js`，`npm test` 122/122 通过，本地 430×900 浏览器完成首页/手账/提醒/设置/人格/授权弹层端到端冒烟并部署 Pages。
 - [x] 线上 APK 下载入口已替换为 1.4.0 正式签名包（`src/web/download/ai-pet-social.apk`），与 GitHub Release `v1.4.0` 附件一致；正式公测前仍需把 Coding Plan 内测 Key 换为标准商业 API Key，并完成手机真机添加到主屏与 APK 真机安装验证。
 
 ---
