@@ -754,7 +754,7 @@
     setText('#roomRulesOwner', o.name);
     setText('#roomSkillsTitle', o.name + '的本事');
     setText('#sheetTitle', '让 ' + o.name + ' 去串门');
-    setText('#openSheetBtn', '🔍 让' + o.name + '去别人的房间');
+    setText('#openSheetBtn', '🔍 让' + o.name + '去串门');
     setText('#recallBtn', '🏠 召回' + o.name);
     setText('#settingsHeadPet', o.name);
     var drawerName = $('#drawerPetName');
@@ -1027,7 +1027,7 @@
         '<span class="risk ' + esc(p.risk) + '">' + riskText + '</span>' +
       '</div>' +
       '<p>批准后它会把这个技能装进自己的能力清单，学会后下次就能用。</p>' +
-      '<div class="perms">需要的权限：' + esc((p.permissions || []).join('、') || '无') + '</div>' +
+      '<div class="perms">会用到的能力：' + esc((p.permissions || []).join('、') || '无') + '</div>' +
       '<div class="proposal-actions">' +
         '<button class="btn-approve" data-proposal-approve="' + esc(p.id) + '">批准它学</button>' +
         '<button class="btn-reject" data-proposal-reject="' + esc(p.id) + '">先不学</button>' +
@@ -1069,7 +1069,7 @@
     }
     actions += '<button type="button" class="trust-deny" data-trust-id="' + esc(req.id) + '" data-trust-decision="deny">取消</button>';
     return '<div class="trust-card">' +
-      '<div class="trust-card-top"><span>🔐</span><b>' + esc(req.title || '需要你拍板') + '</b><span class="tag-soft">' + esc(req.level || 'L1') + '</span></div>' +
+      '<div class="trust-card-top"><span>🔐</span><b>' + esc(req.title || '大权限待确认') + '</b><span class="tag-soft">' + (isL2 ? '大权限' : esc(req.level || '需确认')) + '</span></div>' +
       '<small>' + esc(req.description || '这个动作需要你先确认') + '</small>' +
       (req.summary ? '<p class="hint" style="margin:5px 0 0">它想：' + esc(req.summary) + '</p>' : '') +
       (req.target && !compact ? '<p class="hint" style="margin:3px 0 0;word-break:break-word">对象：' + esc(String(req.target).slice(0, 100)) + '</p>' : '') +
@@ -1443,13 +1443,19 @@
     var pending = trust.pending || [];
     var grants = trust.grants || [];
     var audit = trust.audit || [];
-    var html = '<p class="life-sub">L0 直接执行并记账；L1 首次要你拍板；L2（如导出个人数据）每次都要确认。高风险操作不开放。</p>';
-    html += '<div class="trust-sheet-section"><div class="card-head"><span>待确认</span><em>' + pending.length + ' 项</em></div>' +
-      (pending.length ? pending.map(function (r) { return trustPendingCardHtml(r, false); }).join('') : '<div class="life-empty">现在没有等你确认的动作。</div>') + '</div>';
-    html += '<div class="trust-sheet-section"><div class="card-head"><span>有效授权</span><em>' + grants.length + ' 项</em></div>' +
+    var html = '<p class="life-sub">查天气、搜网页、读网页等默认能力直接使用，不需要授权；只有大权限才需要你确认。高风险操作暂不开放。</p>';
+    var areas = (trust.bigPermissionAreas || []);
+    if (areas.length) {
+      html += '<div class="trust-area-list">' + areas.map(function (a) {
+        return '<span class="grant-chip trust-area-chip" title="' + esc(a.examples || '') + '">' + esc(a.label || '') + '</span>';
+      }).join('') + '</div>';
+    }
+    html += '<div class="trust-sheet-section"><div class="card-head"><span>等你确认的大权限</span><em>' + pending.length + ' 项</em></div>' +
+      (pending.length ? pending.map(function (r) { return trustPendingCardHtml(r, false); }).join('') : '<div class="life-empty">现在没有等你确认的大权限。</div>') + '</div>';
+    html += '<div class="trust-sheet-section"><div class="card-head"><span>已授权的大权限</span><em>' + grants.length + ' 项</em></div>' +
       (grants.length ? '<div class="trust-grant-list">' + grants.map(function (g) {
         return '<span class="grant-chip">' + esc(g.title || g.action) + ' · ' + (g.scope === 'day' ? '今天' : '一直') + '<button type="button" data-revoke-grant="' + esc(g.id) + '">撤销</button></span>';
-      }).join('') + '</div><button type="button" class="space-action-btn danger" data-revoke-all style="margin-top:8px">撤销全部授权</button>' : '<div class="life-empty">还没有长期授权。</div>') + '</div>';
+      }).join('') + '</div><button type="button" class="space-action-btn danger" data-revoke-all style="margin-top:8px">撤销全部授权</button>' : '<div class="life-empty">还没有长期授权的大权限。</div>') + '</div>';
     html += '<div class="trust-sheet-section"><div class="card-head"><span>最近动作</span><em>' + audit.length + ' 条</em></div><div class="life-list">' +
       (audit.length ? audit.slice(0, 30).map(function (a) {
         return '<div class="audit-item"><i class="audit-dot ' + esc(a.status || 'success') + '"></i><div class="audit-main"><b>' + esc(a.title || a.action) + ' · ' + esc(trustStatusLabel(a.status)) + '</b><small>' + esc(a.summary || '') + (a.target ? ' · ' + esc(String(a.target).slice(0, 60)) : '') + ' · ' + esc(formatLifeTime(a.createdAt)) + '</small></div></div>';
@@ -1591,7 +1597,7 @@
       rows.push('<div class="skill-row">' +
         '<span class="skill-ico">' + esc(s.icon) + '</span>' +
         '<div class="skill-row-info"><div class="skill-name-line"><b>' + esc(s.name) + '</b>' + tryBtn + '</div><small>' +
-          esc(s.description) + ' · 权限：' + esc((s.permissions || []).join('、')) +
+          esc(s.description) +
         '</small></div>' +
         '<button type="button" class="' + stateClass + '"' + actionAttr +
           (busy ? ' disabled' : '') + '>' + stateText + '</button>' +
@@ -1602,7 +1608,7 @@
     // 访客簿
     renderVisitorsBook();
 
-    // 技能授权（待批准申请）统一放在「我的房间」展示
+    // 非默认能力（待批准申请）统一放在「我的房间」展示
     var pending = (state.proposals || []).filter(function (p) {
       return p.agentId === state.owner.id && p.status === 'pending';
     });
@@ -1610,7 +1616,7 @@
     if (summaryEl) {
       summaryEl.textContent = pending.length
         ? pending.length + ' 项技能申请等你批准'
-        : '本事查看和技能授权都在这里';
+        : '默认能力直接用，不用授权';
     }
     var plistEl = $('#roomProposalList');
     if (plistEl) {
@@ -1619,25 +1625,25 @@
         : '';
     }
 
-    // 授权与审计统一收在「我的房间」入口
+    // 大权限与记录统一收在「我的房间」入口
     var trust = state.trust || {};
     var trustPending = trust.pending || [];
     var trustGrants = trust.grants || [];
     var trustSummaryEl = $('#roomTrustSummary');
     if (trustSummaryEl) {
       trustSummaryEl.textContent = trustPending.length
-        ? (trustPending.length + ' 项待确认')
-        : (trustGrants.length ? (trustGrants.length + ' 项已授权') : '没有待确认');
+        ? (trustPending.length + ' 项大权限待确认')
+        : (trustGrants.length ? (trustGrants.length + ' 项已授权') : '默认能力直接用');
     }
     var trustTitleEl = $('#roomTrustTitle');
     if (trustTitleEl) {
-      trustTitleEl.textContent = trustPending.length ? '有动作等你拍板' : '它的动作权限';
+      trustTitleEl.textContent = trustPending.length ? '大权限需要你拍板' : '它的大权限';
     }
     var trustDescEl = $('#roomTrustDesc');
     if (trustDescEl) {
       trustDescEl.textContent = trustPending.length
-        ? '它想做一个需要你同意的动作，点进去允许或取消。'
-        : (trustGrants.length ? '已授权 ' + trustGrants.length + ' 项 · 点进去查看或撤销' : '查看待确认动作、有效授权和最近动作记录');
+        ? '它想做一个大权限动作，点进去允许本次或取消。'
+        : (trustGrants.length ? '已授权 ' + trustGrants.length + ' 项 · 点进去查看或撤销' : '查天气、搜网页、读网页等默认能力直接用；付款、对外发送、删除等大权限才会请你确认。');
     }
     if (trustSheetOpen) renderTrustSheet();
 
@@ -2396,7 +2402,7 @@
     if (entryHint) {
       if (live) entryHint.textContent = ownerName + ' 正在「' + live.name + '」串门，点这里看直播 ›';
       else if (history.length) entryHint.textContent = '已有 ' + history.length + ' 场串门记录，点进来看直播和回放 ›';
-      else entryHint.textContent = '它去串门或聊天时，可以在这里看直播和回放';
+      else entryHint.textContent = '它去串门时，可以在这里看它和朋友聊了什么';
     }
     var liveDot = $('#roomLiveDot');
     if (liveDot) liveDot.hidden = !live;

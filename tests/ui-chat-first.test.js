@@ -187,3 +187,18 @@ test('聊天优先样式：首页聊天填满剩余高度，键盘弹出只隐�
   assert.match(css, /\.identity-mask\s*\{/);
   assert.match(css, /\.settings-row-btn\s*\{/);
 });
+
+test('房间页以宠物交流为先：访客簿前置，默认能力不再展示权限字段，大权限与记录单独收口', () => {
+  const room = sliceBetween(html, 'data-view="room"', 'data-view="life"');
+  const visitorPos = room.indexOf('访客簿');
+  const membersPos = room.indexOf('房间里现在有谁');
+  assert.ok(visitorPos >= 0 && membersPos > visitorPos, '访客簿应排在房间成员之前');
+  assert.match(room, /让它去串门/);
+  assert.match(room, /大权限与记录/);
+  assert.match(room, /默认能力直接用，不用授权/);
+  assert.match(room, /查天气、搜网页、读网页这些默认只读能力，学会后直接用，不用你授权/);
+  assert.doesNotMatch(js, /权限：' \+ esc\(\(s\.permissions/);
+  assert.match(js, /bigPermissionAreas/);
+  assert.match(js, /trust-area-list/);
+  assert.match(css, /\.trust-area-list\s*\{/);
+});

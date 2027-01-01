@@ -205,8 +205,8 @@ export function createApp(options = {}) {
   const persist = options.persist !== false;
   const store = options.store || new JsonStore(options.stateFile || `${dataDir.replace(/[\\/]+$/, '')}/state.json`);
   const provider = options.provider || createProvider(options.env || (typeof process !== 'undefined' ? process.env : {}));
-  // 生产入口（Node server / Worker）都会传入 env，对这些入口启用技能授权闸门；
-  // 纯核心单元测试未传 env，保持旧的直接执行行为，便于独立测试技能本身。
+  // 默认只读能力直接执行并留动作记录；大权限动作才进入确认流程。
+  // options.env / trustGating 用于生产路径启用大权限校验，纯核心单元测试默认直通。
   const trustGatingEnabled = options.trustGating === true || Boolean(options.env);
   const turnDelayMs = options.turnDelayMs ?? 700;
   const maxTurns = options.maxTurns ?? 10;
@@ -317,6 +317,14 @@ export function createApp(options = {}) {
   for (const agent of agents.values()) {
     if (Array.isArray(agent.skills)) {
       agent.skills = agent.skills.filter((id) => validSkillIds.has(id));
+    }
+  }
+  // 旧版曾把「读取网页」等默认只读能力挂起待批准；升级后默认能力直接放行，避免账号卡在旧申请里。
+  for (const proposal of skills.proposals.slice()) {
+    if (!proposal || proposal.status !== 'pending') continue;
+    const skill = skills.getSkill(proposal.skillId);
+    if (skill && (skill.defaultCapability || skill.autoApprove) && agents.get(proposal.agentId)) {
+      skills.decide(proposal.id, true);
     }
   }
   const chatLog = saved?.chatLog || [];
@@ -797,10 +805,10 @@ export function createApp(options = {}) {
   }
 
   /**
-   * 执行一个技能前统一走授权层：L0 直接执行并审计；L1 没有有效授权则挂起等待拍板。
+   * 执行技能前统一留痕：默认能力直接执行；大权限动作必须走待确认请求。
    */
   async function executeSkillWithTrust(agent, skill, text) {
-    const spec = actionSpec(skill.id) || { level: 'L0', title: skill.name, description: '官方只读技能' };
+    const spec = actionSpec(skill.id) || { level: 'L0', title: skill.name, description: '默认只读能力' };
     const auth = authorizeAction(trust, {
       action: skill.id,
       summary: `帮你${skill.name}`,

@@ -250,26 +250,26 @@
             </div>
 
             <div class="action-grid room-primary-action">
-              <button class="primary-btn" id="openSheetBtn">🔍 让它去别人的房间</button>
+              <button class="primary-btn" id="openSheetBtn">🔍 让它去串门</button>
             </div>
 
             <button type="button" class="room-live-entry" id="roomLiveEntry" aria-label="打开串门直播台">
               <span class="room-live-entry-icon" aria-hidden="true">📺</span>
               <span class="room-live-entry-main">
                 <b>串门直播台</b>
-                <small id="roomLiveEntryHint">它去串门或聊天时，可以在这里看直播和回放</small>
+                <small id="roomLiveEntryHint">它去串门时，可以在这里看它和朋友聊了什么</small>
               </span>
               <span class="room-live-entry-go">进入 ›</span>
             </button>
 
-            <div class="card">
-              <div class="card-head">房间里现在有谁 <em id="roomMembersCount"></em></div>
-              <div class="members" id="roomMembers"></div>
-            </div>
-
             <div class="card visitors-book-card">
               <div class="card-head"><span>访客簿</span> <button class="text-btn" data-go="friends" id="openFriendsBtn">朋友 ›</button></div>
               <div id="visitorsBook"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">房间里现在有谁 <em id="roomMembersCount"></em></div>
+              <div class="members" id="roomMembers"></div>
             </div>
 
             <details class="card room-fold" id="roomRulesFold">
@@ -283,12 +283,12 @@
             </details>
 
             <details class="card room-fold trust-entry-card" id="roomTrustFold">
-              <summary><span>授权与审计</span><em id="roomTrustSummary">—</em><span class="fold-arrow" aria-hidden="true">›</span></summary>
+              <summary><span>大权限与记录</span><em id="roomTrustSummary">—</em><span class="fold-arrow" aria-hidden="true">›</span></summary>
               <div class="room-fold-body">
                 <div class="settings-row">
                   <div>
-                    <b id="roomTrustTitle">它的动作权限</b>
-                    <small id="roomTrustDesc">查看待确认动作、有效授权和最近动作记录</small>
+                    <b id="roomTrustTitle">它的大权限</b>
+                    <small id="roomTrustDesc">查天气、搜网页、读网页等默认能力直接用；大权限才会请你确认。</small>
                   </div>
                   <button type="button" class="ghost-btn" id="roomTrustBtn">查看 ›</button>
                 </div>
@@ -296,11 +296,11 @@
             </details>
 
             <details class="card room-fold skills-card" id="roomSkillsFold">
-              <summary><span id="roomSkillsTitle">它的本事</span><em id="roomSkillsSummary">本事查看和技能授权都在这里</em><span class="fold-arrow" aria-hidden="true">›</span></summary>
+              <summary><span id="roomSkillsTitle">它的本事</span><em id="roomSkillsSummary">默认能力直接用，不用授权</em><span class="fold-arrow" aria-hidden="true">›</span></summary>
               <div class="room-fold-body">
                 <div id="roomProposalList"></div>
                 <div id="skillList"></div>
-                <p class="hint">不会的事，它会去技能商店找；点右侧状态标签可以学会或取消，需要授权的技能会先变成「待批准」。</p>
+                <p class="hint">查天气、搜网页、读网页这些默认只读能力，学会后直接用，不用你授权。点右侧状态标签可以学会或取消。</p>
               </div>
             </details>
           </div>
@@ -656,12 +656,12 @@
         </div>
       </div>
 
-      <!-- 授权与审计底部弹层 -->
+      <!-- 大权限与记录底部弹层 -->
       <div class="sheet-mask" id="trustMask" aria-hidden="true">
         <div class="sheet trust-sheet" role="dialog" aria-modal="true" aria-labelledby="trustSheetTitle">
           <div class="sheet-handle"></div>
           <div class="sheet-head">
-            <b id="trustSheetTitle">授权与审计</b>
+            <b id="trustSheetTitle">大权限与记录</b>
             <button type="button" class="close-btn" id="closeTrustSheetBtn" aria-label="关闭">✕</button>
           </div>
           <div id="trustContent"></div>

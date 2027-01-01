@@ -159,7 +159,7 @@ test('能力缺口只在明确请求时触发：闲聊里提到天气、网页�
   assert.doesNotMatch(explicit.reply, /演示数据/);
 });
 
-test('技能请求句覆盖已接入的能力：低风险技能自动学会并直接返回真实结果', async () => {
+test('技能请求句覆盖已接入的默认只读能力：直接学会并返回真实结果，不再弹授权', async () => {
   const app = newApp();
 
   const search = await app.chat('小雾，帮我搜索一下成都美食');
@@ -171,10 +171,13 @@ test('技能请求句覆盖已接入的能力：低风险技能自动学会并�
   assert.match(search.reply, /成都美食推荐/);
   assert.doesNotMatch(search.reply, /演示数据/);
 
-  const browse = await app.chat('帮我打开这个网页看看');
+  const browse = await app.chat('帮我读一下这个网页 https://example.com/article');
   assert.equal(browse.proposal.skillId, 'web.browse');
-  assert.equal(browse.proposal.status, 'pending');
-  assert.match(browse.reply, /需要你同意/);
+  assert.equal(browse.proposal.status, 'approved');
+  assert.ok(browse.usedSkill);
+  assert.match(browse.reply, /测试文章标题/);
+  assert.match(browse.reply, /真实网页正文第一段/);
+  assert.doesNotMatch(browse.reply, /需要你同意|待批准/);
 
   // 账号登录、代发消息属于暂未开放的高风险技能：不进入技能目录，也不会弹授权申请
   const douyin = await app.chat('你能登录我的抖音吗');
@@ -185,31 +188,15 @@ test('技能请求句覆盖已接入的能力：低风险技能自动学会并�
   assert.equal(app.learnSkill('message.send'), null);
 });
 
-test('能力申请：中风险技能需要主人批准，拒绝后不会安装', async () => {
+test('默认只读能力：主人主动让它学时直接学会，不产生待批准申请', () => {
   const app = newApp();
-
-  const ask = await app.chat('帮我打开这个网页看看 https://example.com/article');
-  assert.ok(ask.proposal);
-  assert.equal(ask.proposal.skillId, 'web.browse');
-  assert.equal(ask.proposal.status, 'pending');
-  assert.match(ask.reply, /需要你同意/);
-
-  const approved = app.decideProposal(ask.proposal.id, true);
-  assert.equal(approved.status, 'approved');
-  assert.ok(app.snapshot().owner.skills.some((s) => s.id === 'web.browse'));
-
-  const used = await app.chat('帮我打开这个网页看看 https://example.com/article');
-  assert.ok(used.usedSkill);
-  assert.match(used.reply, /测试文章标题/);
-  assert.match(used.reply, /真实网页正文第一段/);
-  assert.doesNotMatch(used.reply, /导航菜单|页脚|bad\(\)/);
-
-  const app2 = newApp();
-  const ask2 = await app2.chat('帮我打开这个网页看看 https://example.com/article');
-  assert.equal(ask2.proposal.skillId, 'web.browse');
-  const rejected = app2.decideProposal(ask2.proposal.id, false);
-  assert.equal(rejected.status, 'rejected');
-  assert.ok(!app2.snapshot().owner.skills.some((s) => s.id === 'web.browse'));
+  for (const skillId of ['weather.lookup', 'web.search', 'web.browse']) {
+    const result = app.learnSkill(skillId);
+    assert.equal(result.learned, true);
+    assert.equal(result.pending, false);
+    assert.equal(result.proposal.status, 'approved');
+    assert.ok(app.snapshot().owner.skills.some((s) => s.id === skillId));
+  }
 });
 
 test('跨用户串门：敲门 → 放行 → 6 句对聊 → 共享笔记 → 摘要 → 写回访客记忆', async () => {

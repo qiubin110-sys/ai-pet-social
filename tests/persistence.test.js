@@ -89,7 +89,11 @@ test('旧版本状态迁移：加载时清掉预置的阿茶/八角/小雾演示
   assert.equal(snap.rooms[0].sharedNotes.length, 0);
   assert.equal(snap.proposals.length, 1);
   assert.equal(snap.proposals[0].id, 'p1');
-  assert.equal(snap.events.length, 0);
+  // 旧版待批准的默认只读能力升级后自动放行，并留下新的技能事件；旧演示事件仍被清空
+  assert.equal(snap.proposals[0].status, 'approved');
+  assert.ok(snap.owner.skills.some((s) => s.id === 'weather.lookup'));
+  assert.ok(snap.events.every((e) => String(e.type || '').startsWith('skill.')));
+  assert.ok(snap.events.length >= 1);
   const names = JSON.stringify({ rooms: snap.rooms, agents: snap.agents, proposals: snap.proposals, events: snap.events, chatLog: snap.chatLog });
   assert.ok(!/阿茶|八角/.test(names));
   const ownerMem = app.agents.get(app.ownerAgentId).memory;

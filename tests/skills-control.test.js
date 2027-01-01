@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../src/app.js';
 import { createServer } from '../src/server.js';
+import { SkillService } from '../src/core/skills.js';
 import { makeSkillFetchStub } from './helpers/skill-fetch-stub.js';
 
 const fakeProvider = {
@@ -89,31 +90,16 @@ test('技能学习与取消：低风险技能可直接学会、可取消，取�
   assert.ok(app.snapshot().owner.skills.some((s) => s.id === 'weather.lookup'));
 });
 
-test('技能学习与取消：需要授权的技能先申请，可取消申请或批准；核心能力不可取消', () => {
+test('默认只读能力直接学习与取消；核心能力不可取消', () => {
   const app = newApp();
 
-  const requested = app.learnSkill('web.browse');
-  assert.equal(requested.learned, false);
-  assert.equal(requested.pending, true);
-  assert.equal(requested.proposal.status, 'pending');
-  assert.ok(!app.snapshot().owner.skills.some((s) => s.id === 'web.browse'));
-  assert.equal(app.snapshot().skillsCatalog.find((s) => s.id === 'web.browse').pending, true);
-
-  const duplicate = app.learnSkill('web.browse');
-  assert.equal(duplicate.alreadyPending, true);
-  assert.equal(duplicate.proposal.id, requested.proposal.id);
-
-  const cancelled = app.revokeSkill('web.browse');
-  assert.equal(cancelled.cancelledPending, true);
-  assert.equal(cancelled.removed, false);
-  assert.equal(cancelled.proposal.status, 'rejected');
-  assert.equal(app.snapshot().skillsCatalog.find((s) => s.id === 'web.browse').pending, false);
-
-  const requestedAgain = app.learnSkill('web.browse');
-  assert.equal(requestedAgain.pending, true);
-  const approved = app.decideProposal(requestedAgain.proposal.id, true);
-  assert.equal(approved.status, 'approved');
-  assert.ok(app.snapshot().owner.skills.some((s) => s.id === 'web.browse'));
+  for (const skillId of ['weather.lookup', 'web.search', 'web.browse']) {
+    const requested = app.learnSkill(skillId);
+    assert.equal(requested.learned, true);
+    assert.equal(requested.pending, false);
+    assert.equal(requested.proposal.status, 'approved');
+    assert.ok(app.snapshot().owner.skills.some((s) => s.id === skillId));
+  }
 
   const revoked = app.revokeSkill('web.browse');
   assert.equal(revoked.removed, true);
@@ -130,7 +116,41 @@ test('技能学习与取消：需要授权的技能先申请，可取消申请�
   assert.equal(app.revokeSkill('not.exist'), null);
 });
 
-test('技能接口：学习、取消申请、取消学习、未知技能 404 全链路可用', async () => {
+test('非默认新能力：仍走申请、取消申请或批准的通用流程', () => {
+  const agent = { id: 'agent_test', name: '团子', skills: [] };
+  const agents = new Map([[agent.id, agent]]);
+  const events = [];
+  const journal = { append(type, payload, meta) { events.push({ type, payload, meta }); } };
+  const svc = new SkillService({
+    agents,
+    journal,
+    catalog: [{
+      id: 'future.write',
+      name: '未来写入能力',
+      icon: '🧪',
+      description: '测试用非默认能力',
+      permissions: ['network:write'],
+      risk: 'medium',
+      autoApprove: false,
+    }],
+    fetchImpl: makeSkillFetchStub().fetchImpl,
+  });
+  const requested = svc.requestSkill(agent, 'future.write', '测试申请');
+  assert.equal(requested.status, 'pending');
+  assert.ok(!agent.skills.includes('future.write'));
+  const approved = svc.decide(requested.id, true);
+  assert.equal(approved.status, 'approved');
+  assert.ok(agent.skills.includes('future.write'));
+
+  const agent2 = { id: 'agent_two', name: '豆豆', skills: [] };
+  agents.set(agent2.id, agent2);
+  const requested2 = svc.requestSkill(agent2, 'future.write', '再次测试');
+  const rejected = svc.decide(requested2.id, false);
+  assert.equal(rejected.status, 'rejected');
+  assert.ok(!agent2.skills.includes('future.write'));
+});
+
+test('技能接口：学习、取消学习、未知技能 404 全链路可用', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-pet-skills-'));
   const srv = await startTestServer(dir);
   try {
@@ -160,22 +180,22 @@ test('技能接口：学习、取消申请、取消学习、未知技能 404 全
     const state1 = await api(srv.base, '/api/state', { cookie });
     assert.ok(state1.data.owner.skills.some((s) => s.id === 'weather.lookup'));
 
-    const pending = await api(srv.base, '/api/skills/web.browse/learn', {
+    const browse = await api(srv.base, '/api/skills/web.browse/learn', {
       method: 'POST',
       cookie,
       body: {},
     });
-    assert.equal(pending.res.status, 200);
-    assert.equal(pending.data.pending, true);
-    assert.equal(pending.data.proposal.status, 'pending');
+    assert.equal(browse.res.status, 200);
+    assert.equal(browse.data.learned, true);
+    assert.equal(browse.data.skill.name, '读取网页');
 
-    const cancelPending = await api(srv.base, '/api/skills/web.browse/revoke', {
+    const revokeBrowse = await api(srv.base, '/api/skills/web.browse/revoke', {
       method: 'POST',
       cookie,
       body: {},
     });
-    assert.equal(cancelPending.res.status, 200);
-    assert.equal(cancelPending.data.cancelledPending, true);
+    assert.equal(revokeBrowse.res.status, 200);
+    assert.equal(revokeBrowse.data.removed, true);
 
     const revoke = await api(srv.base, '/api/skills/weather.lookup/revoke', {
       method: 'POST',
@@ -187,6 +207,7 @@ test('技能接口：学习、取消申请、取消学习、未知技能 404 全
 
     const state2 = await api(srv.base, '/api/state', { cookie });
     assert.ok(!state2.data.owner.skills.some((s) => s.id === 'weather.lookup'));
+    assert.ok(!state2.data.owner.skills.some((s) => s.id === 'web.browse'));
 
     const unknown = await api(srv.base, '/api/skills/not.exist/learn', {
       method: 'POST',

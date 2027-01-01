@@ -15,11 +15,9 @@ export const CORE_SKILLS = [
 ];
 
 /**
- * 外部技能目录（内测版）：只保留已经接入真实执行能力的官方只读技能。
- * 账号登录、代发消息等高风险能力暂不开放，避免用户学会后无法真正使用。
- * 权限分级：
- *  - low + 只读 + 官方：可自动安装，事后告知；
- *  - medium：必须主人批准。
+ * 默认只读能力（内测版）：只保留已经接入真实执行能力的官方只读能力。
+ * 查天气、搜索网页、读取网页都属于默认能力：明确请求时直接学会并执行，
+ * 不做授权申请、不弹权限确认；账号登录、代发消息等高风险能力暂不开放。
  */
 export const SKILL_CATALOG = [
   {
@@ -31,6 +29,7 @@ export const SKILL_CATALOG = [
     permissions: ['network:weather'],
     risk: 'low',
     readonly: true,
+    defaultCapability: true,
     cost: '免费',
     autoApprove: true,
     examplePrompt: '今天成都天气怎么样？',
@@ -44,6 +43,7 @@ export const SKILL_CATALOG = [
     permissions: ['network:web'],
     risk: 'low',
     readonly: true,
+    defaultCapability: true,
     cost: '免费',
     autoApprove: true,
     examplePrompt: '帮我搜索一下：',
@@ -55,10 +55,11 @@ export const SKILL_CATALOG = [
     description: '打开公开网页，读取正文并给出内容摘要',
     provider: 'official',
     permissions: ['network:web'],
-    risk: 'medium',
+    risk: 'low',
     readonly: true,
+    defaultCapability: true,
     cost: '免费',
-    autoApprove: false,
+    autoApprove: true,
     examplePrompt: '帮我读一下这个网页：',
   },
 ];
@@ -423,7 +424,7 @@ export class SkillService {
     return proposal;
   }
 
-  /** 主人主动点「让它学」：低风险技能直接学会，需要授权的进入待批准申请。 */
+  /** 主人主动点「让它学」：默认只读能力直接学会，其他能力进入待批准申请。 */
   requestLearning(agentId, skillId) {
     const agent = this.agents.get(agentId);
     const skill = this.getSkill(skillId);
@@ -557,7 +558,7 @@ export class SkillService {
     throw new Error('too many redirects');
   }
 
-  /** 执行已安装的技能：全部走真实网络能力，不再返回本地演示数据。 */
+  /** 执行已学会的技能：全部走真实网络能力，不再返回本地演示数据。 */
   async execute(agent, skillId, input) {
     if (!this.has(agent, skillId)) {
       return { ok: false, text: `我还没学会「${this.getSkill(skillId)?.name || skillId}」。` };

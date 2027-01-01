@@ -1311,7 +1311,7 @@ html.inapp-browser .install-inapp-tip { display: block; }
   * { animation: none !important; transition: none !important; }
 }
 
-/* ===== 设置页 / 房间技能授权 ===== */
+/* ===== 设置页 / 房间默认能力 ===== */
 .proposal-title {
   margin: 4px 0 8px;
   font-size: 11.5px;
@@ -2064,6 +2064,8 @@ html.inapp-browser .install-inapp-tip { display: block; }
 .trust-sheet-section:first-of-type { margin-top: 0; }
 .trust-sheet-section .card-head { margin-bottom: 2px; }
 .trust-grant-list { display: flex; flex-wrap: wrap; gap: 2px 0; }
+.trust-area-list { display: flex; flex-wrap: wrap; gap: 0 2px; margin: 0 0 6px; }
+.trust-area-chip { background: #fff; color: #756589; }
 
 /* ===== 2027-01 UI 减法：底栏三入口 / 抽屉 / 房间直播台 / 身份页 / 设置列表 ===== */
 .page-head-main { display: flex; align-items: center; gap: 10px; min-width: 0; }

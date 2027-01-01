@@ -97,19 +97,16 @@ test('网页搜索：解析真实公开结果，空查询和失败不给假结�
   assert.doesNotMatch(none.reply, /演示数据/);
 });
 
-test('读取网页：需主人批准后抓取真实正文，并拦截内网地址和危险跳转', async () => {
+test('读取网页：默认只读能力直接抓取真实正文，并拦截内网地址和危险跳转', async () => {
   const { app, calls } = newApp();
-  const ask = await app.chat('帮我打开这个网页看看 https://example.com/article');
-  assert.equal(ask.proposal.skillId, 'web.browse');
-  assert.equal(ask.proposal.status, 'pending');
-  app.decideProposal(ask.proposal.id, true);
-
   const read = await app.chat('帮我打开这个网页看看 https://example.com/article');
+  assert.equal(read.proposal.skillId, 'web.browse');
+  assert.equal(read.proposal.status, 'approved');
   assert.equal(read.usedSkill.id, 'web.browse');
   assert.match(read.reply, /测试文章标题/);
   assert.match(read.reply, /这是真实网页正文第一段/);
   assert.match(read.reply, /这是第二段内容/);
-  assert.doesNotMatch(read.reply, /导航菜单|页脚|bad\(\)|慢生活|演示数据/);
+  assert.doesNotMatch(read.reply, /导航菜单|页脚|bad\(\)|慢生活|演示数据|需要你同意/);
 
   const noUrl = await app.chat('帮我打开这个网页看看');
   assert.match(noUrl.reply, /把要读的网址一起发给我/);
@@ -147,7 +144,9 @@ test('生产入口不静默回退演示模型；模型总结失败时只用真�
   assert.doesNotMatch(JSON.stringify(summary), /泡茶|云朵|演示/);
 
   const worker = fs.readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
-  assert.equal((worker.match(/createProvider\(env, \{ allowMock: false \}\)/g) || []).length, 2);
+  // 两处生产入口都必须显式 allowMock:false（createRuntimeApp 还需挂 onUsage 统计回调，匹配到函数名即可）
+  // 保留函数名匹配，兼容运行时统计回调参数。
+  assert.equal((worker.match(/createProvider\(env, \{ allowMock: false/g) || []).length, 2);
 });
 
 test('OpenAI 兼容适配层：LLM_REASONING_EFFORT 会透传为 reasoning_effort，且不会发送 thinking 字段', async () => {

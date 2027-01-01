@@ -196,56 +196,59 @@ test('阶段2 我的空间：聊天生成目标/习惯/心情/共同回忆，卡
   assert.equal(snap.spaces.cards.length, 3);
 });
 
-test('阶段3 授权与审计：L0 直接执行并记账，L1 首次挂起，本次/今天/撤销可生效，L2 只能逐次确认', async () => {
+test('阶段3 默认能力与大权限：只读能力直接执行并记账，不再需要授权；大权限只能逐次确认', async () => {
   const { app, calls } = newApp({ trustGating: true });
-  // 先装好网页搜索技能
-  app.agents.get(app.ownerAgentId).skills.push('web.search');
 
-  const ask = await app.chat('帮我搜索一下成都美食');
-  assert.match(ask.reply, /需要先经过你的同意/);
-  assert.ok(ask.trustRequest && ask.trustRequest.id);
-  assert.equal(calls.length, 0, '未授权前不应发起外部搜索');
+  // 网页搜索是默认能力：明确请求就直接执行，不产生待确认或授权
+  const search = await app.chat('帮我搜索一下成都美食');
+  assert.equal(search.usedSkill.id, 'web.search');
+  assert.equal(search.trustRequest, undefined);
+  assert.ok(calls.length >= 1, '默认能力应直接发起搜索');
   let snap = app.snapshot();
-  assert.equal(snap.trust.pending.length, 1);
-  assert.equal(snap.trust.pending[0].action, 'web.search');
-  assert.equal(snap.trust.audit[0].status, 'pending');
-
-  const once = await app.decideTrust(ask.trustRequest.id, 'once');
-  assert.equal(once.executed.ok, true);
-  assert.ok(calls.length >= 1);
-  assert.match(once.executed.text, /成都美食/);
-  snap = app.snapshot();
+  assert.deepEqual(snap.trust.levels.map((l) => l.code), ['L0', 'L2']);
   assert.equal(snap.trust.pending.length, 0);
-  assert.ok(snap.trust.audit.some((a) => a.action === 'web.search' && a.status === 'success'));
+  assert.equal(snap.trust.grants.length, 0);
+  assert.ok(snap.trust.defaultCapabilities.some((c) => c.action === 'web.search'));
+  assert.ok(!snap.trust.actionCatalog.some((c) => c.action === 'web.search'));
+  assert.ok(snap.trust.audit.some((a) => a.action === 'web.search' && a.level === 'L0' && a.status === 'success'));
 
-  const askAgain = await app.chat('帮我搜索一下成都美食');
-  assert.ok(askAgain.trustRequest, '本次授权不产生长期授权');
-  const day = await app.decideTrust(askAgain.trustRequest.id, 'day');
-  assert.equal(day.executed.ok, true);
-  snap = app.snapshot();
-  assert.ok(snap.trust.grants.some((g) => g.action === 'web.search' && g.scope === 'day'));
+  // 读取网页同样是默认能力，直接返回正文
+  const browse = await app.chat('帮我读一下这个网页 https://example.com/article');
+  assert.equal(browse.usedSkill.id, 'web.browse');
+  assert.equal(browse.trustRequest, undefined);
+  assert.match(browse.reply, /测试文章标题/);
+  assert.ok(app.snapshot().trust.audit.some((a) => a.action === 'web.browse' && a.level === 'L0' && a.status === 'success'));
 
-  const before = calls.length;
-  const allowed = await app.chat('帮我搜索一下成都美食');
-  assert.equal(allowed.usedSkill.id, 'web.search');
-  assert.ok(calls.length > before, '当天已授权时直接执行');
-  assert.equal(allowed.trustRequest, undefined);
-
-  const grant = app.snapshot().trust.grants.find((g) => g.action === 'web.search');
-  app.revokeTrust(grant.id);
-  const afterRevoke = await app.chat('帮我搜索一下成都美食');
-  assert.ok(afterRevoke.trustRequest, '撤销后需要重新确认');
-
-  // 天气是 L0：直接执行并产生审计，不进入待确认
+  // 天气也是默认能力：直接执行并产生审计
   const weather = await app.chat('帮我查一下今天成都天气怎么样？');
   assert.equal(weather.usedSkill.id, 'weather.lookup');
+  assert.equal(weather.trustRequest, undefined);
   assert.ok(app.snapshot().trust.audit.some((a) => a.action === 'weather.lookup' && a.status === 'success'));
 
-  // L2 只能逐次允许
-  const trust = ensureTrust(null);
-  const req = createTrustRequest(trust, { action: 'calendar.export', summary: '导出日历', target: '个人日历文件' });
-  assert.throws(() => decideTrustRequest(trust, req.id, 'day'), /逐次允许/);
-  const onceReq = decideTrustRequest(trust, req.id, 'once');
+  // 旧版把网页搜索/串门放进授权目录：升级时清掉旧授权和待确认，只保留真正的大权限。
+  const legacy = ensureTrust({
+    version: 1,
+    grants: [
+      { id: 'g_web', action: 'web.search', scope: 'always', title: '网页搜索' },
+      { id: 'g_visit', action: 'room.visit', scope: 'always', title: '串门' },
+      { id: 'g_export', action: 'calendar.export', scope: 'day', title: '导出日程' },
+    ],
+    requests: [
+      { id: 'r_web', action: 'web.search', status: 'pending' },
+      { id: 'r_export', action: 'calendar.export', status: 'approved' },
+    ],
+    audit: [],
+  });
+  assert.equal(legacy.version, 2);
+  assert.deepEqual(legacy.grants.map((g) => g.action), ['calendar.export']);
+  assert.deepEqual(legacy.requests.map((r) => r.id), ['r_export']);
+  assert.throws(() => createTrustRequest(legacy, { action: 'web.search', summary: '搜索' }), /默认能力不需要授权/);
+
+  // 大权限（导出个人数据）只能逐次允许或取消
+  const req = createTrustRequest(legacy, { action: 'calendar.export', summary: '导出日历', target: '个人日历文件' });
+  assert.throws(() => decideTrustRequest(legacy, req.id, 'day'), /逐次允许/);
+  assert.throws(() => decideTrustRequest(legacy, req.id, 'always'), /逐次允许/);
+  const onceReq = decideTrustRequest(legacy, req.id, 'once');
   assert.equal(onceReq.status, 'approved');
 });
 
