@@ -3261,12 +3261,55 @@
     return 'web';
   }
 
+  function feedbackShell() {
+    try {
+      if (isNativeApp()) {
+        var cap = window.Capacitor;
+        var platform = cap && cap.getPlatform ? cap.getPlatform() : '';
+        return platform === 'ios' ? 'ios-app' : 'android-app';
+      }
+      if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return 'pwa';
+      if (window.navigator && window.navigator.standalone === true) return 'pwa';
+    } catch (e) {
+      // 读取失败时按普通网页环境记录
+    }
+    return 'web';
+  }
+
   function feedbackContextPayload(page) {
-    return {
+    var payload = {
       page: page || currentView || 'home',
       appVersion: appInfo && appInfo.versionName ? appInfo.versionName : '',
       platform: feedbackPlatform(),
+      shell: feedbackShell(),
+      screen: '',
+      language: '',
+      timezone: '',
+      network: '',
+      networkType: '',
     };
+    try {
+      if (window.screen && window.screen.width && window.screen.height) {
+        payload.screen = String(window.screen.width) + 'x' + String(window.screen.height);
+      }
+    } catch (e) {}
+    try {
+      var lang = window.navigator && (window.navigator.language || (window.navigator.languages && window.navigator.languages[0]));
+      if (lang) payload.language = String(lang);
+    } catch (e) {}
+    try {
+      if (window.Intl && Intl.DateTimeFormat) {
+        var tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (tz) payload.timezone = String(tz);
+      }
+    } catch (e) {}
+    try {
+      var online = !(window.navigator && window.navigator.onLine === false);
+      payload.network = online ? 'online' : 'offline';
+      var conn = window.navigator && (window.navigator.connection || window.navigator.mozConnection || window.navigator.webkitConnection);
+      if (conn && conn.effectiveType) payload.networkType = String(conn.effectiveType);
+    } catch (e) {}
+    return payload;
   }
 
   function formatFeedbackTime(iso) {

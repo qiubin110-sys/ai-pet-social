@@ -63,24 +63,55 @@ export function normalizeFeedbackContext(context = {}, fallback = {}) {
   const fb = fallback && typeof fallback === 'object' && !Array.isArray(fallback) ? fallback : {};
   const read = (value, fallbackValue, maxChars, defaultText) =>
     sanitizeOneLine(value !== undefined && value !== null && value !== '' ? value : (fallbackValue || ''), maxChars) || defaultText;
+  const readField = (key, maxChars, pattern) => {
+    const raw = src[key] !== undefined ? src[key] : fb[key];
+    const text = read(raw, '', maxChars, '');
+    if (!text) return '';
+    return pattern && !pattern.test(text) ? '' : text;
+  };
   return {
     page: read(src.page, fb.page, 40, 'unknown'),
     appVersion: read(src.appVersion, fb.appVersion, 40, APP_VERSION.versionName || 'unknown'),
     platform: read(src.platform, fb.platform, 40, 'unknown'),
+    shell: readField('shell', 20, /^(?:android-app|ios-app|pwa|web)$/),
+    screen: readField('screen', 24, /^\d{2,5}x\d{2,5}$/),
+    language: readField('language', 24, /^[A-Za-z0-9_-]{2,24}$/),
+    timezone: readField('timezone', 40, /^[A-Za-z0-9_+\-/]{1,40}$/),
+    network: readField('network', 16, /^(?:online|offline)$/),
+    networkType: readField('networkType', 24, /^[A-Za-z0-9_.-]{1,24}$/),
+    userAgent: readField('userAgent', 200, null),
   };
 }
 
 export function extractFeedbackContext(body = {}, fallback = {}) {
   const src = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
-  const nested = src.context && typeof src.context === 'object' && !Array.isArray(src.context) ? src.context : {};
+  const nested = (src.context && typeof src.context === 'object' && !Array.isArray(src.context) ? src.context : null)
+    || (src.environment && typeof src.environment === 'object' && !Array.isArray(src.environment) ? src.environment : {});
+  const pick = (key) => (src[key] !== undefined ? src[key] : nested[key]);
   return normalizeFeedbackContext({
-    page: src.page !== undefined ? src.page : nested.page,
-    appVersion: src.appVersion !== undefined ? src.appVersion : nested.appVersion,
-    platform: src.platform !== undefined ? src.platform : nested.platform,
+    page: pick('page'),
+    appVersion: pick('appVersion'),
+    platform: pick('platform'),
+    shell: pick('shell'),
+    screen: pick('screen'),
+    language: pick('language'),
+    timezone: pick('timezone'),
+    network: pick('network'),
+    networkType: pick('networkType'),
+    userAgent: pick('userAgent'),
   }, fallback);
 }
 
-export function buildFeedbackRecord({ userId, content, type, context, nowMs = Date.now() }) {
+function compactFeedbackEnvironment(context) {
+  const src = context && typeof context === 'object' && !Array.isArray(context) ? context : {};
+  const out = {};
+  for (const [key, value] of Object.entries(src)) {
+    if (typeof value === 'string' && value) out[key] = value;
+  }
+  return out;
+}
+
+export function buildFeedbackRecord({ userId, content, type, context, nowMs = Date.now(), id = null, status = 'pending', resolution = '' }) {
   if (typeof userId !== 'string' || !userId.trim()) throw httpError(401, '请先登录');
   const cleanContent = validateFeedbackContent(content);
   const cleanType = normalizeFeedbackType(type);
@@ -88,19 +119,44 @@ export function buildFeedbackRecord({ userId, content, type, context, nowMs = Da
   const ts = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
   const iso = new Date(ts).toISOString();
   return {
-    id: newId('fb'),
+    id: id || newId('fb'),
     userId: userId.trim(),
     content: cleanContent,
     type: cleanType,
-    status: 'pending',
-    resolution: '',
+    status: FEEDBACK_STATUSES.includes(status) ? status : 'pending',
+    resolution: sanitizeOneLine(resolution || '', 300),
     page: ctx.page,
     appVersion: ctx.appVersion,
     platform: ctx.platform,
+    environmentJson: JSON.stringify(compactFeedbackEnvironment(ctx)),
     day: shanghaiDay(ts),
     createdAt: iso,
     updatedAt: iso,
   };
+}
+
+export function parseFeedbackEnvironment(row = {}) {
+  let parsed = {};
+  if (typeof row.environmentJson === 'string' && row.environmentJson.trim()) {
+    try {
+      const data = JSON.parse(row.environmentJson);
+      if (data && typeof data === 'object' && !Array.isArray(data)) parsed = data;
+    } catch {
+      parsed = {};
+    }
+  }
+  const out = {};
+  for (const key of ['page', 'appVersion', 'platform', 'shell', 'screen', 'language', 'timezone', 'network', 'networkType', 'userAgent']) {
+    const value = parsed[key];
+    if (typeof value === 'string' && value) out[key] = value;
+  }
+  out.page = out.page || row.page || 'unknown';
+  out.appVersion = out.appVersion || row.appVersion || row.app_version || '';
+  out.platform = out.platform || row.platform || '';
+  for (const key of ['shell', 'screen', 'language', 'timezone', 'network', 'networkType', 'userAgent']) {
+    if (out[key] === undefined) out[key] = '';
+  }
+  return out;
 }
 
 export function publicFeedback(row) {
@@ -112,9 +168,10 @@ export function publicFeedback(row) {
     type: row.type || 'bug',
     status: row.status || 'pending',
     resolution: row.resolution || '',
-    page: row.page || '',
+    page: row.page || 'unknown',
     appVersion: row.appVersion || row.app_version || '',
     platform: row.platform || '',
+    environment: parseFeedbackEnvironment(row),
     createdAt: row.createdAt || row.created_at || '',
     updatedAt: row.updatedAt || row.updated_at || row.createdAt || row.created_at || '',
   };

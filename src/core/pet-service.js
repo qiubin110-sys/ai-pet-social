@@ -16,18 +16,14 @@ import {
   requireText,
 } from './moderation.js';
 import {
-  detectFeedbackIntent,
   FEEDBACK_ALREADY_SAVED_REPLY,
   FEEDBACK_ASK_DETAIL_REPLY,
   FEEDBACK_CONFIRMED_REPLY,
-  FEEDBACK_DELIVERED_REPLY,
-  FEEDBACK_NOT_SAVED_REPLY,
   FEEDBACK_SAVED_RECEIPT,
   contradictsSavedFeedbackReply,
-  isFeedbackDeliveryQuestion,
-  isFeedbackSubmitFollowUp,
   LEGACY_FEEDBACK_SAVED_TAIL,
 } from './feedback.js';
+import { normalizeModelActions, normalizeOwnerChatResult } from './chat-actions.js';
 
 function isOwnerProfileQuestion(text) {
   return /(你(?:了解|知道|觉得|认为)我|我是什么(?:样)?的人|我的(?:特点|性格|为人|脾气|优点)|主人(?:的)?(?:特点|性格|为人)|我这个人|关于我|我有哪些特点|你懂我吗|你了解我吗)/.test(String(text || ''));
@@ -90,24 +86,7 @@ export class PetService {
     // 主人交代「下次串门帮我问……」属于要带到串门的嘱托，不是查天气/搜索等技能请求：
     // 原话已经写进 personal 记忆（role=owner, kind=chat），这里不拦截，正常交给主人对话模型回应。
     const visitReminder = isVisitReminder(clean);
-    // 聊天里的意见反馈：明确问题/建议由服务端在 onFeedback 回调里自动写入；只说「提交 bug」等空泛请求时只追问，不保存。
-    const feedbackIntent = detectFeedbackIntent(clean);
-    const skipSkills = visitReminder || Boolean(feedbackIntent);
-
-    if (feedbackIntent && feedbackIntent.kind === 'ask_detail') {
-      return this._reply(agent, FEEDBACK_ASK_DETAIL_REPLY);
-    }
-    if (!feedbackIntent && isFeedbackSubmitFollowUp(clean)) {
-      return this._reply(agent, recentFeedbackSaved ? FEEDBACK_ALREADY_SAVED_REPLY : FEEDBACK_ASK_DETAIL_REPLY);
-    }
-    if (!feedbackIntent && isFeedbackDeliveryQuestion(clean, { recentFeedbackSaved })) {
-      return this._reply(agent, recentFeedbackSaved ? FEEDBACK_DELIVERED_REPLY : FEEDBACK_NOT_SAVED_REPLY);
-    }
-
-    let feedbackSaved = false;
-    if (feedbackIntent && feedbackIntent.kind === 'feedback') {
-      feedbackSaved = await this._saveFeedback(feedbackIntent, options);
-    }
+    const skipSkills = visitReminder;
 
     // 1. 能力缺口：还不会的事，先向技能商店找办法
     const gap = skipSkills ? null : this.skills.findGap(agent, clean);
@@ -177,39 +156,67 @@ export class PetService {
       await profilePromise;
     }
 
-    // 本地规则没命中时，并行做一次语义分类兜底；不额外增加普通聊天的等待时间。
+    // 语义判断统一交给模型层：完整本轮消息、最近对话（含系统回执）、记忆、客户端环境与订单能力一次传入。
+    // 模型返回 { reply, actions }；服务端只做动作白名单校验、原文落地、写库/回执与回退，不在模型前拆分语义。
     const chatPromise = Promise.resolve()
-      .then(() => this.provider.chatOwner({ agent, text: clean, history, memories, feedbackSaved: recentFeedbackSaved }))
+      .then(() => this.provider.chatOwner({
+        agent,
+        text: clean,
+        history,
+        memories,
+        feedbackSaved: recentFeedbackSaved,
+        clientContext: options.clientContext || null,
+        orderRuntime: options.orderRuntime || null,
+      }))
       .then(
         (value) => ({ ok: true, value }),
         (err) => ({ ok: false, err }),
       );
-    const classifyPromise = !feedbackIntent && !visitReminder && typeof this.provider.classifyFeedback === 'function'
-      ? Promise.resolve()
-          .then(() => this.provider.classifyFeedback({ text: clean }))
-          .catch((err) => {
-            console.warn('feedback classifier failed:', err && err.message ? err.message : err);
-            return null;
-          })
-      : Promise.resolve(null);
-    const [chatOutcome, modelIntent] = await Promise.all([chatPromise, classifyPromise, profilePromise]);
+    const [chatOutcome] = await Promise.all([chatPromise, profilePromise]);
 
-    if (modelIntent && modelIntent.kind === 'feedback') {
-      feedbackSaved = await this._saveFeedback(modelIntent, options);
-    }
     if (chatOutcome.ok) {
+      const outcome = normalizeOwnerChatResult(chatOutcome.value);
+      const plan = normalizeModelActions(outcome.actions, { text: clean, history });
+      let reply = clipChars(outcome.reply || '', 400);
+      let feedbackSaved = false;
+
+      if (plan.feedback) {
+        feedbackSaved = await this._saveFeedback(plan.feedback, options);
+      }
+      if (!reply) {
+        if (feedbackSaved) reply = FEEDBACK_ALREADY_SAVED_REPLY;
+        else if (plan.askDetail) reply = FEEDBACK_ASK_DETAIL_REPLY;
+        else reply = '嗯嗯，我在听。';
+      }
+
+      let orderOutcome = null;
+      if (plan.order && typeof options.onOrderIntent === 'function') {
+        try {
+          orderOutcome = await options.onOrderIntent(plan.order);
+          if (orderOutcome && (orderOutcome.status === 'provider_not_configured' || orderOutcome.status === 'provider_not_ready') && orderOutcome.message) {
+            reply = orderOutcome.message;
+          }
+        } catch (err) {
+          console.error('order intent handling failed:', err && err.message ? err.message : err);
+          orderOutcome = { status: 'error', configured: false, message: '订单入口暂时有点问题，等会儿再试试。' };
+          reply = orderOutcome.message;
+        }
+      }
+
       const feedbackAlreadyConfirmed = recentFeedbackSaved || feedbackSaved;
-      const reply = feedbackAlreadyConfirmed && contradictsSavedFeedbackReply(chatOutcome.value)
-        ? FEEDBACK_CONFIRMED_REPLY
-        : chatOutcome.value;
-      return this._attachFeedbackReceipt(this._reply(agent, reply), feedbackSaved);
+      if (feedbackAlreadyConfirmed && contradictsSavedFeedbackReply(reply)) {
+        reply = FEEDBACK_CONFIRMED_REPLY;
+      }
+      const result = this._reply(agent, reply);
+      if (orderOutcome) result.orderIntent = orderOutcome;
+      return this._attachFeedbackReceipt(result, feedbackSaved);
     }
 
     // 上游错误细节只进服务端日志，不返回给客户端
     const err = chatOutcome.err;
     console.error('chatOwner failed:', err && err.message ? err.message : err);
     const reply = '我刚刚有点走神，等会儿再陪你聊好不好？';
-    return this._attachFeedbackReceipt(this._reply(agent, reply, { error: true }), feedbackSaved);
+    return this._attachFeedbackReceipt(this._reply(agent, reply, { error: true }), false);
   }
 
   async _executeSkill(agent, skill, text, options = {}) {

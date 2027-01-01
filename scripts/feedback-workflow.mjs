@@ -147,7 +147,7 @@ export function runD1(sql) {
 
 export function fetchAllFeedback() {
   const sql =
-    'SELECT id, user_id, content, type, status, resolution, page, app_version, platform, day, created_at, updated_at ' +
+    'SELECT id, user_id, content, type, status, resolution, page, app_version, platform, environment_json, day, created_at, updated_at ' +
     'FROM feedback ORDER BY created_at DESC, id DESC LIMIT 300';
   return runD1(sql).results;
 }
@@ -155,7 +155,7 @@ export function fetchAllFeedback() {
 export function fetchFeedbackById(id) {
   const cleanId = validateFeedbackId(id);
   const sql =
-    'SELECT id, user_id, content, type, status, resolution, page, app_version, platform, day, created_at, updated_at ' +
+    'SELECT id, user_id, content, type, status, resolution, page, app_version, platform, environment_json, day, created_at, updated_at ' +
     `FROM feedback WHERE id = ${sqlQuote(cleanId)} LIMIT 1`;
   return runD1(sql).results[0] || null;
 }
@@ -259,6 +259,7 @@ async function main() {
     if (!row) throw new Error(`未找到反馈：${id}`);
     console.log(formatFeedbackRow(row));
     console.log(`  页面：${row.page || '-'} · 版本：${row.app_version || '-'} · 平台：${row.platform || '-'}`);
+    console.log(`  客户端环境：${row.environment_json || '{}'}`);
     console.log(`  更新时间：${formatShanghaiTime(row.updated_at)}`);
     return;
   }

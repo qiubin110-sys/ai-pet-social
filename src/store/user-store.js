@@ -112,6 +112,7 @@ export class JsonUserStore {
       page: row.page || '',
       appVersion: row.appVersion || row.app_version || '',
       platform: row.platform || '',
+      environmentJson: row.environmentJson || row.environment_json || '{}',
       day: row.day || '',
       createdAt: row.createdAt || row.created_at || new Date().toISOString(),
       updatedAt: row.updatedAt || row.updated_at || row.createdAt || row.created_at || new Date().toISOString(),

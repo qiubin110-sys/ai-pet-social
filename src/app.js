@@ -854,7 +854,9 @@ export function createApp(options = {}) {
   /** 订单入口：未接入第三方平台时如实返回预留状态；接入后由适配器给出候选。 */
   async function orderIntent(input = {}) {
     if (!onboarded) throw httpError(400, '请先完成宠物配置');
-    const outcome = await createOrderIntent(orderEntry, input, { env: orderEnv, nowMs: nowMs() });
+    const body = input && typeof input === 'object' ? input : {};
+    const requestContext = body.context && typeof body.context === 'object' && !Array.isArray(body.context) ? body.context : null;
+    const outcome = await createOrderIntent(orderEntry, body, { env: orderEnv, nowMs: nowMs(), context: requestContext });
     journal.append('order.intent', {
       status: outcome.status,
       configured: outcome.configured === true,
@@ -1119,6 +1121,25 @@ export function createApp(options = {}) {
     };
     if (trustGatingEnabled) {
       callOptions.executeSkill = async ({ agent, skill, text: skillText }) => executeSkillWithTrust(agent, skill, skillText);
+    }
+    if (!callOptions.orderRuntime) {
+      const orderView = buildOrderEntryView(orderEntry, orderEnv, { nowMs: nowMs() });
+      callOptions.orderRuntime = {
+        configured: orderView.configured === true,
+        available: orderView.available === true,
+        label: orderView.provider && orderView.provider.label ? orderView.provider.label : '',
+        message: orderView.message || '',
+      };
+    }
+    if (typeof callOptions.onOrderIntent !== 'function') {
+      callOptions.onOrderIntent = async (intent) => {
+        const outcome = await orderIntent({
+          text: intent && intent.query ? intent.query : '',
+          context: callOptions.clientContext || null,
+        });
+        const { snapshot: _snapshot, ...publicOutcome } = outcome || {};
+        return publicOutcome;
+      };
     }
     const result = await pet.chat(ownerAgentId, text, callOptions);
     saveSoon();

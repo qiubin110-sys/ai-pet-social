@@ -823,6 +823,7 @@ export function createServer({
             page: 'unknown',
             appVersion: APP_VERSION.versionName,
             platform: fallbackPlatform,
+            userAgent: ua,
           });
           const record = buildFeedbackRecord({
             userId: auth.user.id,
@@ -881,8 +882,10 @@ export function createServer({
             page: 'unknown',
             appVersion: APP_VERSION.versionName,
             platform: fallbackPlatform,
+            userAgent: ua,
           });
           const result = await app.chat(cleanText, {
+            clientContext: feedbackContext,
             onFeedback: async (draft) => {
               try {
                 const record = buildFeedbackRecord({

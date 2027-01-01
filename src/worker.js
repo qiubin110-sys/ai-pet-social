@@ -1030,6 +1030,7 @@ export default {
           page: 'unknown',
           appVersion: APP_VERSION.versionName,
           platform: fallbackPlatform,
+          userAgent: ua,
         });
         const record = buildFeedbackRecord({
           userId,
@@ -1078,6 +1079,7 @@ export default {
             page: 'unknown',
             appVersion: APP_VERSION.versionName,
             platform: fallbackPlatform,
+            userAgent: ua,
           });
           const initialState = await userStore.loadUserState(userId);
           // 配置了 embedding 时先算问题向量与已有记忆的语义相似度；失败静默回退到关键词+重要度+新近度
@@ -1092,6 +1094,7 @@ export default {
           const { app } = createRuntimeApp(env, initialState);
           const result = await app.chat(cleanText, {
             semanticScores,
+            clientContext: feedbackContext,
             onFeedback: async (draft) => {
               try {
                 const record = buildFeedbackRecord({

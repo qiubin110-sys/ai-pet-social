@@ -113,6 +113,7 @@ CREATE TABLE IF NOT EXISTS feedback (
   page TEXT NOT NULL DEFAULT 'unknown',
   app_version TEXT NOT NULL DEFAULT '',
   platform TEXT NOT NULL DEFAULT '',
+  environment_json TEXT NOT NULL DEFAULT '{}',
   day TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
