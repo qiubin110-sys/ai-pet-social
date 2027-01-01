@@ -5,9 +5,12 @@
  * 用法：
  *   npm run feedback:check
  *   npm run feedback:list -- --status all
- *   npm run feedback:update -- <id> --status processing --note "已确认，正在修复"
- *   npm run feedback:update -- <id> --status fixed --note "已修复，等待下一版生效"
- *   npm run feedback:update -- <id> --status rejected --note "暂不处理：无法复现"
+ *   npm run feedback:update -- <id> --status processing --human-approved --note "用户已确认，正在修复"
+ *   npm run feedback:update -- <id> --status fixed --human-approved --note "已修复，等待下一版生效"
+ *   npm run feedback:update -- <id> --status rejected --human-approved --note "暂不处理：无法复现"
+ *
+ * 人工审核闸门：任何反馈都必须先原样给用户本人看并得到明确确认，才能改状态、动代码或顺手处理；
+ * 未经确认一律保持 pending，feedback:update 必须显式带 --human-approved。
  */
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -59,10 +62,13 @@ export function normalizeWorkflowNote(value) {
   return s;
 }
 
-export function buildUpdateFeedbackSql({ id, status, note, nowIso = new Date().toISOString() }) {
+export function buildUpdateFeedbackSql({ id, status, note, nowIso = new Date().toISOString(), approvedByUser = false }) {
   const cleanId = validateFeedbackId(id);
   const cleanStatus = normalizeWorkflowStatus(status);
   const cleanNote = normalizeWorkflowNote(note);
+  if (!approvedByUser) {
+    throw new Error('反馈必须先给用户本人看完并确认，才能改状态或处理；确认后再加 --human-approved');
+  }
   if ((cleanStatus === 'fixed' || cleanStatus === 'rejected') && !cleanNote) {
     throw new Error('标记为「已修复」或「暂不处理」时必须用 --note 写处理说明（用户会在「我的反馈」里看到）');
   }
@@ -187,15 +193,16 @@ function usage() {
     '用户反馈处理工作流',
     '',
     '命令：',
-    '  check                                 开发前核查：列出待处理/处理中的反馈和状态统计（默认命令）',
+    '  check                                 开发前只读核查：列出待人工审核的反馈和状态统计，不直接处理',
     '  list [--status pending|processing|fixed|rejected|all]   列出反馈，默认 all',
     '  show <id>                             查看单条反馈详情',
-    '  update <id> --status <状态> [--note "处理说明"]       更新状态并写处理说明',
+    '  update <id> --status <状态> --human-approved [--note "处理说明"]   用户本人确认后更新状态',
     '',
-    '状态：pending 待处理 → processing 处理中 → fixed 已修复 / rejected 暂不处理',
+    '人工审核：任何反馈都必须先把原文和 id 给用户本人看，等本人明确确认后再处理；未经确认保持 pending，不得顺手修。',
+    '状态：pending 待处理（待人工审核）→ processing 处理中 → fixed 已修复 / rejected 暂不处理',
     '标记 fixed / rejected 时必须写 --note，用户会在设置→意见反馈→我的反馈看到。',
-    '常用：npm run feedback:check',
-    '      npm run feedback:update -- <id> --status processing|fixed|rejected --note "处理说明"',
+    '常用：npm run feedback:check（只查看，先把结果给用户本人过目）',
+    '      npm run feedback:update -- <id> --status processing|fixed|rejected --human-approved --note "处理说明"',
   ].join('\n');
 }
 
@@ -215,12 +222,13 @@ async function main() {
       `反馈概况：待处理 ${counts.pending} · 处理中 ${counts.processing} · 已修复 ${counts.fixed} · 暂不处理 ${counts.rejected}`,
     );
     if (!open.length) {
-      console.log('\n当前没有待处理或处理中的反馈。');
+      console.log('\n当前没有待人工审核或处理中的反馈。');
     } else {
-      console.log(`\n开发前需核查的反馈（${open.length} 条）：`);
+      console.log(`\n待人工审核的反馈（${open.length} 条）——只查看，不要直接处理：`);
+      console.log('请先把下面每条反馈的原文和 id 给用户本人过目，等本人明确确认后再动代码或更新状态；未经确认保持 pending，不得顺手修。');
       for (const row of open) console.log(`\n${formatFeedbackRow(row)}`);
     }
-    console.log('\n处理命令：npm run feedback:update -- <id> --status processing|fixed|rejected --note "处理说明"');
+    console.log('\n用户本人确认处理后才可执行：npm run feedback:update -- <id> --status processing|fixed|rejected --human-approved --note "处理说明"');
     return;
   }
 
@@ -257,13 +265,17 @@ async function main() {
 
   if (command === 'update') {
     const id = positional[1];
-    if (!id) throw new Error('用法：npm run feedback:update -- <id> --status processing|fixed|rejected --note "处理说明"');
+    if (!id) throw new Error('用法：npm run feedback:update -- <id> --status processing|fixed|rejected --human-approved --note "处理说明"');
     const status = normalizeWorkflowStatus(flags.status);
+    const approvedByUser = flags['human-approved'] === true || flags['human-approved'] === 'true' || flags.approvedByUser === true;
+    if (!approvedByUser) {
+      throw new Error('反馈必须先给用户本人看完并确认，才能改状态或处理；确认后再加 --human-approved');
+    }
     let note = normalizeWorkflowNote(flags.note === true ? '' : flags.note);
     if (status === 'processing' && !note) note = '已确认，正在处理中。';
     const before = fetchFeedbackById(id);
     if (!before) throw new Error(`未找到反馈：${id}`);
-    const sql = buildUpdateFeedbackSql({ id, status, note });
+    const sql = buildUpdateFeedbackSql({ id, status, note, approvedByUser });
     const res = runD1(sql);
     const changed = Number(res.meta && res.meta.changes);
     if (!changed) throw new Error('更新失败：没有行发生变化');

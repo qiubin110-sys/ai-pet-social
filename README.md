@@ -145,15 +145,15 @@ Windows 也可以直接双击 `start.bat`（自动打开浏览器）。
 
 ### 4.1 用户反馈处理（每次改代码前必做）
 
-**任何代码更新、改 bug、做新功能之前，先核查用户反馈，并判断是否与本次改动相关。**
+**任何代码更新、改 bug、做新功能之前，先只读核查用户反馈；看到反馈不能直接处理，必须先给用户本人过目并得到明确确认。**
 
 ```powershell
-npm run feedback:check   # 查看待处理/处理中的反馈，纳入本次开发判断
+npm run feedback:check   # 只读查看待人工审核/处理中的反馈；先把原文和 id 给用户本人看，等确认
 npm run feedback:list -- --status all
-npm run feedback:update -- <id> --status processing --note "处理说明"
+npm run feedback:update -- <id> --status processing --human-approved --note "处理说明"  # 仅用户确认后使用
 ```
 
-完整状态流转、处理口径和给代码执行会话的提示词要求见 [`docs/反馈处理工作流.md`](docs/反馈处理工作流.md)。
+未经用户本人确认，不修改相关代码、不把反馈改为处理中/已修复/暂不处理，也不得“顺手修”。完整状态流转、处理口径和给代码执行会话的提示词要求见 [`docs/反馈处理工作流.md`](docs/反馈处理工作流.md)。
 
 ---
 
