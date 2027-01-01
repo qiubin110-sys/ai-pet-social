@@ -377,6 +377,11 @@ export default {
             happenedAt: summary.endedAt || new Date().toISOString(),
           });
           app.setDaily(daily);
+          app.auditAction('room.visit', {
+            summary: `自己去「${daily.roomName}」串门`,
+            target: choose.roomId,
+            status: 'success',
+          });
           try {
             await writeVisitReceipts(userStore, {
               visitId,
