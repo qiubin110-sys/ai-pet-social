@@ -19,9 +19,11 @@ import {
   detectFeedbackIntent,
   FEEDBACK_ALREADY_SAVED_REPLY,
   FEEDBACK_ASK_DETAIL_REPLY,
+  FEEDBACK_CONFIRMED_REPLY,
   FEEDBACK_DELIVERED_REPLY,
   FEEDBACK_NOT_SAVED_REPLY,
   FEEDBACK_SAVED_RECEIPT,
+  contradictsSavedFeedbackReply,
   isFeedbackDeliveryQuestion,
   isFeedbackSubmitFollowUp,
   LEGACY_FEEDBACK_SAVED_TAIL,
@@ -177,7 +179,7 @@ export class PetService {
 
     // 本地规则没命中时，并行做一次语义分类兜底；不额外增加普通聊天的等待时间。
     const chatPromise = Promise.resolve()
-      .then(() => this.provider.chatOwner({ agent, text: clean, history, memories }))
+      .then(() => this.provider.chatOwner({ agent, text: clean, history, memories, feedbackSaved: recentFeedbackSaved }))
       .then(
         (value) => ({ ok: true, value }),
         (err) => ({ ok: false, err }),
@@ -196,7 +198,11 @@ export class PetService {
       feedbackSaved = await this._saveFeedback(modelIntent, options);
     }
     if (chatOutcome.ok) {
-      return this._attachFeedbackReceipt(this._reply(agent, chatOutcome.value), feedbackSaved);
+      const feedbackAlreadyConfirmed = recentFeedbackSaved || feedbackSaved;
+      const reply = feedbackAlreadyConfirmed && contradictsSavedFeedbackReply(chatOutcome.value)
+        ? FEEDBACK_CONFIRMED_REPLY
+        : chatOutcome.value;
+      return this._attachFeedbackReceipt(this._reply(agent, reply), feedbackSaved);
     }
 
     // 上游错误细节只进服务端日志，不返回给客户端

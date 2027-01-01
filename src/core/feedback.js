@@ -150,7 +150,21 @@ export const FEEDBACK_SAVED_RECEIPT = '已提交反馈，可在 设置-意见反
 export const FEEDBACK_ASK_DETAIL_REPLY = '遇到什么问题或想提什么建议？直接告诉我就行，我会记下来反馈给开发者。';
 export const FEEDBACK_ALREADY_SAVED_REPLY = '好，刚才那条已经提交反馈了，可在 设置-意见反馈 中查看。';
 export const FEEDBACK_DELIVERED_REPLY = '会的，刚才那条已经提交反馈了，可在 设置-意见反馈 中查看。';
+export const FEEDBACK_CONFIRMED_REPLY = '刚才那条已经提交反馈了，可在 设置-意见反馈 中查看。';
 export const FEEDBACK_NOT_SAVED_REPLY = '刚才那条还没有提交成反馈。你可以直接告诉我想反馈的问题，或到 设置-意见反馈 里手动提交。';
+
+/**
+ * 系统已经确认反馈保存成功后，模型仍可能因旧历史或自身设定否认“已提交”。
+ * 命中这些否认/改口表述时，上层用确定性的已提交回复覆盖，保证不再改口。
+ */
+export function contradictsSavedFeedbackReply(text) {
+  const t = normalizeForMatch(text);
+  if (!t) return false;
+  if (/(?:没法|没办法|不能|无法|不可以|不可能|不能真的|没办法真的).{0,10}(?:提交|反馈)/.test(t)) return true;
+  if (/(?:已提交|提交反馈|反馈).{0,10}(?:不准确|不太准确|没成功|没有成功|没提交|没有提交|还没提交|未提交|是假的|骗你的)/.test(t)) return true;
+  if (/之前说得不够诚实|之前说已提交不准确|其实不能提交|其实没法提交/.test(t)) return true;
+  return false;
+}
 
 export function looksLikeVagueFeedbackRequest(text) {
   const t = normalizeForMatch(text);

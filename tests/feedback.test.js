@@ -9,12 +9,14 @@ import { JsonUserStore } from '../src/store/user-store.js';
 import {
   FEEDBACK_ALREADY_SAVED_REPLY,
   FEEDBACK_ASK_DETAIL_REPLY,
+  FEEDBACK_CONFIRMED_REPLY,
   FEEDBACK_DAILY_LIMIT,
   FEEDBACK_DELIVERED_REPLY,
   FEEDBACK_NOT_SAVED_REPLY,
   FEEDBACK_SAVED_RECEIPT,
   LEGACY_FEEDBACK_SAVED_TAIL,
   buildFeedbackRecord,
+  contradictsSavedFeedbackReply,
   detectFeedbackIntent,
   feedbackIntentFromClassifier,
   isFeedbackDeliveryQuestion,
@@ -478,13 +480,17 @@ test('聊天反馈语义兜底：规则未命中也自动记录；分类失败�
     ],
     memories: [],
   });
-  assert.equal(historyMsgs.length, 5, '系统回复框不进入主人对话模型历史（仅保留系统提示、两条对话与专项提醒、当前输入）');
+  assert.equal(historyMsgs.length, 6, '系统回复框以 system 角色进入模型历史，另带系统事实与专项提醒');
   assert.equal(historyMsgs[1].content, 'App 闪退了');
   assert.equal(historyMsgs[2].role, 'assistant');
   assert.equal(historyMsgs[2].content, '嗯嗯，我在听。');
-  assert.equal(historyMsgs[4].role, 'user');
-  assert.equal(historyMsgs[4].content, '哎，你卡住了吗？');
-  assert.ok(!historyMsgs.some((m) => String(m.content).includes(FEEDBACK_SAVED_RECEIPT)));
+  assert.equal(historyMsgs[3].role, 'system');
+  assert.ok(historyMsgs[3].content.includes(FEEDBACK_SAVED_RECEIPT), '模型必须看到权威的系统回执，不能再被旧错误历史带偏');
+  assert.equal(historyMsgs[4].role, 'system');
+  assert.match(historyMsgs[4].content, /本轮反馈事实：刚才那条反馈确实已经提交成功/);
+  assert.equal(historyMsgs[5].role, 'user');
+  assert.equal(historyMsgs[5].content, '哎，你卡住了吗？');
+  assert.match(historyMsgs[0].content, /系统事实：刚才那条反馈已经真实保存成功/);
 
   assert.equal(detectFeedbackIntent('我点来点去都没成功'), null, '该句不在本地规则词表里，用于验证模型兜底');
   assert.equal(isFeedbackSubmitFollowUp('可以了，你提交给开发者吧。'), true);
@@ -650,6 +656,71 @@ test('反馈追问回归：真实对话回放不重复模板、不误存反馈�
   });
   const legacyAsk = await legacy.chat('不是，你真的会给开发者反馈吗？');
   assert.equal(legacyAsk.reply, FEEDBACK_DELIVERED_REPLY, '旧版已保存回执也要被识别，不能改口说没提交');
+});
+
+test('已提交反馈后宠物不得改口否认：系统回执进入模型上下文 + 否认回复被确定性兜底', async () => {
+  const modelDenial = '哈哈那倒没有！其实我没法真的帮你提交反馈哦😅 之前说“已提交”是不准确的，跟主人道个歉～不过你对产品交互的观察真的很到位，想去设置-意见反馈里说说吗？🐰';
+  assert.equal(contradictsSavedFeedbackReply(modelDenial), true);
+  assert.equal(contradictsSavedFeedbackReply('我觉得之前说已提交不准确，抱歉。'), true);
+  assert.equal(contradictsSavedFeedbackReply('好的，刚才那条已经提交反馈了，可在 设置-意见反馈 中查看。'), false);
+  assert.equal(contradictsSavedFeedbackReply('哈哈那就是系统真的帮你提交成功了！'), false);
+
+  const ownerCalls = [];
+  const provider = {
+    name: 'spy-denial-regression',
+    label: '测试模型',
+    async chatOwner(args) {
+      ownerCalls.push(args);
+      if (args.text === '这么牛逼？') return modelDenial;
+      if (args.text === '不过我看，确实已提交啊。') return '哈哈那就是系统真的帮你提交成功了！看来这个反馈通道是通的呀～';
+      return '主人说得有道理！权限管理放设置里确实更合理。';
+    },
+    async classifyFeedback({ text }) {
+      if (text.includes('大权限')) return feedbackIntentFromClassifier('{"kind":"suggestion"}', text);
+      return null;
+    },
+  };
+  const srv = await startTestServer({ provider });
+  try {
+    const user = await registerOnboard(srv.base, 'fb_denial_regression');
+    const send = (text) => api(srv.base, '/api/chat', { method: 'POST', cookie: user.cookie, body: { text } });
+    const r1 = await send('你的大权限与记录。怎么会放在房间里呢？首先权限就应该叫权限。不应该叫什么大权限。其次，权限应该放在设置里。');
+    assert.equal(r1.res.status, 200, JSON.stringify(r1.data));
+    assert.equal(r1.data.feedbackSaved, true);
+    assert.equal(r1.data.feedbackReceipt.text, FEEDBACK_SAVED_RECEIPT);
+
+    const r2 = await send('你真的能提交吗？');
+    assert.equal(r2.data.reply, FEEDBACK_DELIVERED_REPLY);
+    assert.equal(ownerCalls.filter((c) => c.text === '你真的能提交吗？').length, 0, '追问本身仍走确定性回复，不交给模型');
+
+    const r3 = await send('这么牛逼？');
+    assert.equal(r3.res.status, 200, JSON.stringify(r3.data));
+    assert.equal(r3.data.reply, FEEDBACK_CONFIRMED_REPLY, '模型受旧历史影响否认已提交时，必须改为确定性的已提交确认');
+    assert.ok(!/没法|不能|不准确/.test(r3.data.reply));
+    const call = ownerCalls.find((c) => c.text === '这么牛逼？');
+    assert.ok(call, '普通感叹仍交给聊天模型');
+    assert.equal(call.feedbackSaved, true, '已保存反馈的事实要传给模型');
+    assert.ok(call.history.some((m) => m.role === 'system' && m.kind === 'feedback_receipt'), '模型历史要保留系统回执原文');
+
+    const msgs = buildOwnerChatMessages({
+      agent: { name: '牛逼逼', persona: { tagline: '', traits: [], interests: [], style: '' } },
+      text: '这么牛逼？',
+      history: call.history,
+      memories: [],
+      feedbackSaved: true,
+    });
+    assert.ok(msgs.some((m) => m.role === 'system' && m.content.startsWith('系统回复：') && m.content.includes(FEEDBACK_SAVED_RECEIPT)));
+    assert.match(msgs[0].content, /系统事实：刚才那条反馈已经真实保存成功/);
+    assert.ok(msgs.some((m) => m.role === 'system' && m.content.includes('本轮反馈事实：刚才那条反馈确实已经提交成功')));
+
+    const r4 = await send('不过我看，确实已提交啊。');
+    assert.equal(r4.data.reply, '哈哈那就是系统真的帮你提交成功了！看来这个反馈通道是通的呀～');
+    const list = await api(srv.base, '/api/feedback', { cookie: user.cookie });
+    assert.equal(list.data.feedback.length, 1, '后续感叹与确认都不重复保存反馈');
+    assert.equal(list.data.feedback[0].content, '你的大权限与记录。怎么会放在房间里呢？首先权限就应该叫权限。不应该叫什么大权限。其次，权限应该放在设置里。');
+  } finally {
+    await srv.close();
+  }
 });
 
 test('聊天自动记录反馈：每日上限后不再写入且不阻断聊天、不说已反馈', async () => {
