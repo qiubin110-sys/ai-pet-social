@@ -675,6 +675,85 @@ export function createServer({
           return json(res, 200, { ok: true, state });
         }
 
+        if (pathname === '/api/companion' && req.method === 'POST') {
+          await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
+          const body = await readJson(req, 16 * 1024);
+          const snapshot = await withUserLock(auth.user.id, async () => app.updateCompanion(body));
+          app.flush();
+          const state = await stateWithVisits(snapshot, userStore, auth.user.id);
+          return json(res, 200, { ok: true, state });
+        }
+
+        if (pathname === '/api/companion/check' && req.method === 'POST') {
+          await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
+          const outcome = await withUserLock(auth.user.id, async () => app.checkProactive());
+          app.flush();
+          const state = await stateWithVisits(outcome.snapshot, userStore, auth.user.id);
+          return json(res, 200, { ok: true, events: outcome.events, state });
+        }
+
+        if (pathname === '/api/spaces' && req.method === 'POST') {
+          await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
+          const body = await readJson(req, 16 * 1024);
+          const snapshot = await withUserLock(auth.user.id, async () => app.spaceAction(body));
+          app.flush();
+          const state = await stateWithVisits(snapshot, userStore, auth.user.id);
+          return json(res, 200, { ok: true, state });
+        }
+
+        if (pathname === '/api/settings/persona' && req.method === 'POST') {
+          await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
+          const body = await readJson(req, 16 * 1024);
+          const snapshot = await withUserLock(auth.user.id, async () => app.updatePersona(body));
+          app.flush();
+          const state = await stateWithVisits(snapshot, userStore, auth.user.id);
+          return json(res, 200, { ok: true, state });
+        }
+
+        if (pathname === '/api/trust/request' && req.method === 'POST') {
+          await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
+          const body = await readJson(req, 16 * 1024);
+          const outcome = await withUserLock(auth.user.id, () => app.decideTrust(body.id, body.decision));
+          app.flush();
+          const state = await stateWithVisits(outcome.snapshot, userStore, auth.user.id);
+          return json(res, 200, { ok: true, request: outcome.request, executed: outcome.executed, state });
+        }
+
+        if (pathname === '/api/trust/revoke' && req.method === 'POST') {
+          await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
+          const body = await readJson(req, 16 * 1024);
+          const outcome = await withUserLock(auth.user.id, async () => app.revokeTrust(body.id));
+          app.flush();
+          const state = await stateWithVisits(outcome.snapshot, userStore, auth.user.id);
+          return json(res, 200, { ok: true, state });
+        }
+
+        if (pathname === '/api/trust/revoke-all' && req.method === 'POST') {
+          await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
+          const outcome = await withUserLock(auth.user.id, async () => app.revokeAllTrust());
+          app.flush();
+          const state = await stateWithVisits(outcome.snapshot, userStore, auth.user.id);
+          return json(res, 200, { ok: true, revoked: outcome.count, state });
+        }
+
+        if (pathname === '/api/connectors' && req.method === 'POST') {
+          await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
+          const body = await readJson(req, 16 * 1024);
+          const snapshot = await withUserLock(auth.user.id, async () => app.connectorAction(body));
+          app.flush();
+          const state = await stateWithVisits(snapshot, userStore, auth.user.id);
+          return json(res, 200, { ok: true, state });
+        }
+
+        if (pathname === '/api/connectors/export' && req.method === 'POST') {
+          await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
+          const body = await readJson(req, 16 * 1024);
+          const outcome = await withUserLock(auth.user.id, async () => app.exportConnector(body.kind, { confirm: body.confirm === true }));
+          app.flush();
+          const state = await stateWithVisits(outcome.snapshot, userStore, auth.user.id);
+          return json(res, 200, { ok: true, filename: outcome.filename, mime: outcome.mime, content: outcome.content, state });
+        }
+
         if (pathname === '/api/feedback' && req.method === 'GET') {
           const rows = await userStore.listFeedback(auth.user.id, FEEDBACK_LIST_LIMIT);
           const items = rows.map(publicFeedback).filter(Boolean);
@@ -855,6 +934,12 @@ export function createServer({
           });
           const startSeq = app.journal.seq;
           const result = await app.visit(roomId, app.ownerAgentId);
+          app.auditAction('room.visit', {
+            summary: `去「${host.hostRoom.name || '朋友的房间'}」串门`,
+            target: roomId,
+            status: 'success',
+          });
+          app.flush();
           // 串门请求立即返回，前端通过事件旁观直播；串门结束时异步写回执（失败不影响主流程）
           Promise.resolve(result.done)
             .then(async () => {

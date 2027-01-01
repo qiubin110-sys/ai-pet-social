@@ -769,6 +769,166 @@ export default {
         }
       }
 
+      if (pathname === '/api/companion' && method === 'POST') {
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        if (!(await userStore.acquireLock(userId, 60000))) {
+          return jsonResponse({ error: '宠物正在忙，等它忙完再试' }, 409);
+        }
+        try {
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          const snapshot = app.updateCompanion(body);
+          await userStore.saveUserState(userId, app.serialize());
+          const state = await stateWithVisits(snapshot, userStore, userId);
+          return jsonResponse({ ok: true, state });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
+      if (pathname === '/api/companion/check' && method === 'POST') {
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        if (!(await userStore.acquireLock(userId, 60000))) {
+          return jsonResponse({ error: '宠物正在忙，等它忙完再试' }, 409);
+        }
+        try {
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          const outcome = app.checkProactive();
+          await userStore.saveUserState(userId, app.serialize());
+          const state = await stateWithVisits(outcome.snapshot, userStore, userId);
+          return jsonResponse({ ok: true, events: outcome.events, state });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
+      if (pathname === '/api/spaces' && method === 'POST') {
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        if (!(await userStore.acquireLock(userId, 60000))) {
+          return jsonResponse({ error: '宠物正在忙，等它忙完再试' }, 409);
+        }
+        try {
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          const snapshot = app.spaceAction(body);
+          await userStore.saveUserState(userId, app.serialize());
+          const state = await stateWithVisits(snapshot, userStore, userId);
+          return jsonResponse({ ok: true, state });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
+      if (pathname === '/api/settings/persona' && method === 'POST') {
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        if (!(await userStore.acquireLock(userId, 60000))) {
+          return jsonResponse({ error: '宠物正在忙，等它忙完再试' }, 409);
+        }
+        try {
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          const snapshot = app.updatePersona(body);
+          await userStore.saveUserState(userId, app.serialize());
+          const state = await stateWithVisits(snapshot, userStore, userId);
+          return jsonResponse({ ok: true, state });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
+      if (pathname === '/api/trust/request' && method === 'POST') {
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        if (!(await userStore.acquireLock(userId, 60000))) {
+          return jsonResponse({ error: '宠物正在忙，等它忙完再试' }, 409);
+        }
+        try {
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          const outcome = await app.decideTrust(body.id, body.decision);
+          await userStore.saveUserState(userId, app.serialize());
+          const state = await stateWithVisits(outcome.snapshot, userStore, userId);
+          return jsonResponse({ ok: true, request: outcome.request, executed: outcome.executed, state });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
+      if (pathname === '/api/trust/revoke' && method === 'POST') {
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        if (!(await userStore.acquireLock(userId, 60000))) {
+          return jsonResponse({ error: '宠物正在忙，等它忙完再试' }, 409);
+        }
+        try {
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          const outcome = app.revokeTrust(body.id);
+          await userStore.saveUserState(userId, app.serialize());
+          const state = await stateWithVisits(outcome.snapshot, userStore, userId);
+          return jsonResponse({ ok: true, state });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
+      if (pathname === '/api/trust/revoke-all' && method === 'POST') {
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        if (!(await userStore.acquireLock(userId, 60000))) {
+          return jsonResponse({ error: '宠物正在忙，等它忙完再试' }, 409);
+        }
+        try {
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          const outcome = app.revokeAllTrust();
+          await userStore.saveUserState(userId, app.serialize());
+          const state = await stateWithVisits(outcome.snapshot, userStore, userId);
+          return jsonResponse({ ok: true, revoked: outcome.count, state });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
+      if (pathname === '/api/connectors' && method === 'POST') {
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        if (!(await userStore.acquireLock(userId, 60000))) {
+          return jsonResponse({ error: '宠物正在忙，等它忙完再试' }, 409);
+        }
+        try {
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          const snapshot = app.connectorAction(body);
+          await userStore.saveUserState(userId, app.serialize());
+          const state = await stateWithVisits(snapshot, userStore, userId);
+          return jsonResponse({ ok: true, state });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
+      if (pathname === '/api/connectors/export' && method === 'POST') {
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        if (!(await userStore.acquireLock(userId, 60000))) {
+          return jsonResponse({ error: '宠物正在忙，等它忙完再试' }, 409);
+        }
+        try {
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          const outcome = app.exportConnector(body.kind, { confirm: body.confirm === true });
+          await userStore.saveUserState(userId, app.serialize());
+          const state = await stateWithVisits(outcome.snapshot, userStore, userId);
+          return jsonResponse({ ok: true, filename: outcome.filename, mime: outcome.mime, content: outcome.content, state });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
       if (pathname === '/api/feedback' && method === 'GET') {
         const rows = await userStore.listFeedback(userId, FEEDBACK_LIST_LIMIT);
         const items = (rows || []).map(publicFeedback).filter(Boolean);
@@ -1023,6 +1183,11 @@ export default {
             }
           }
           await donePromise;
+          app.auditAction('room.visit', {
+            summary: `去「${host.hostRoom.name || '朋友的房间'}」串门`,
+            target: roomId,
+            status: 'success',
+          });
           await persister.queue(app.serialize());
           await persister.wait();
           if (persister.error()) throw persister.error();

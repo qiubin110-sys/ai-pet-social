@@ -70,6 +70,14 @@ export class PetService {
     this._push(agent, 'owner', clean);
     this.journal.append('chat.owner', { agentId, text: clean }, { agentId, scope: 'home' });
 
+    // 明确的结构化指令（提醒我… / 建个目标：… / 记录心情：…）由上层统一状态处理，不进入普通聊天或技能
+    if (typeof options.handleCompanionCommand === 'function') {
+      const handled = await options.handleCompanionCommand(clean);
+      if (handled && typeof handled.reply === 'string') {
+        return this._reply(agent, handled.reply, handled.extra || {});
+      }
+    }
+
     // 主人交代「下次串门帮我问……」属于要带到串门的嘱托，不是查天气/搜索等技能请求：
     // 原话已经写进 personal 记忆（role=owner, kind=chat），这里不拦截，正常交给主人对话模型回应。
     const visitReminder = isVisitReminder(clean);
@@ -96,7 +104,10 @@ export class PetService {
       const proposal = this.skills.requestSkill(agent, gap.skill.id, reason);
       if (proposal && proposal.status === 'approved') {
         // 低风险技能自动学会后直接把这一问答完，不要只回报「学会了」让主人再问一遍
-        const result = await this.skills.execute(agent, gap.skill.id, clean);
+        const result = await this._executeSkill(agent, gap.skill, clean, options);
+        if (result && result.pendingApproval) {
+          return this._reply(agent, result.text, { learnedSkill: gap.skill, trustRequest: result.trustRequest || null });
+        }
         const reply = result.ok === false
           ? `我顺手学会了「${gap.skill.name}」，不过刚才试的时候没成功：${result.text}`
           : `我顺手学会了「${gap.skill.name}」，先帮你用了一下：${result.text}`;
@@ -111,7 +122,10 @@ export class PetService {
     // 2. 已经学会的技能：只在主人明确请求时使用，直接回答结果，不反复播报「我学会了」
     const installed = skipSkills ? null : this.skills.matchInstalled(agent, clean);
     if (installed) {
-      const result = await this.skills.execute(agent, installed.id, clean);
+      const result = await this._executeSkill(agent, installed, clean, options);
+      if (result && result.pendingApproval) {
+        return this._reply(agent, result.text, { trustRequest: result.trustRequest || null });
+      }
       return this._reply(agent, result.text, { usedSkill: installed });
     }
 
@@ -183,6 +197,13 @@ export class PetService {
     console.error('chatOwner failed:', err && err.message ? err.message : err);
     const reply = '我刚刚有点走神，等会儿再陪你聊好不好？';
     return this._reply(agent, this._withFeedbackNotice(reply, feedbackSaved), { error: true });
+  }
+
+  async _executeSkill(agent, skill, text, options = {}) {
+    if (options && typeof options.executeSkill === 'function') {
+      return options.executeSkill({ agent, skill, text });
+    }
+    return this.skills.execute(agent, skill.id, text);
   }
 
   async _saveFeedback(intent, options = {}) {

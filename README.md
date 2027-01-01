@@ -137,7 +137,7 @@ Cloudflare 绑定（非环境变量，由 `wrangler.toml` 声明）：`DB`（D1�
 npm install                 # 仅安装 wrangler（开发/部署依赖），业务代码零运行时依赖
 Copy-Item .env.example .env # 按需填写 LLM_KEY；不填则走离线 Mock 引擎
 npm start                   # http://127.0.0.1:8787
-npm test                    # node --test，当前 68 项
+npm test                    # node --test，当前 117 项
 ```
 
 Windows 也可以直接双击 `start.bat`（自动打开浏览器）。
@@ -396,6 +396,7 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 - 2027-01-01：App 内置更新（1.4.4）：`AppUpdaterPlugin` 新增 `downloadAndInstall`（HTTPS 下载、SHA-256 校验、缓存复用、FileProvider 调起系统安装器、未知来源授权回调让用户返回后自动继续）；设置页新增下载进度条与校验/等待授权/失败状态文本；`/api/app/version` 增加 `apkSha256`；Manifest 增加 `REQUEST_INSTALL_PACKAGES` 与安装器包可见性声明
 - 2027-01-01：G1「它懂我」（1.5.0）：新增 `POST /api/settings/owner-memory`（Node + Worker/D1）与前端「它了解的我」底部弹层；主人印象与 `memory.facts` 增加来源、可分享范围和删除屏蔽；自动抽取/画像整理排除私密与已删除内容，私密记忆只进主人对话，不进入串门提示词、每日动态摘要与访客回执；新增 `tests/owner-memory.test.js` 覆盖边界、手动管理、双账号串门隐私 E2E 与接口持久化
 - 2027-01-01：记忆语义检索线上启用：Cloudflare Pages 生产配置 Workers AI binding `AI` 与 `EMBEDDING_MODEL=@cf/baai/bge-m3`（1024 维）；`/api/health` 新增 `semanticMemory` / `semanticModel` 状态；已有 2 个账号的 219 条个人记忆已回填到 D1 `memory_vectors`，线上真实中文语义相似度验证通过（相关句 0.7749 / 无关句 0.4397）
+- 2027-01-01：单宠五阶段补齐（同一版本号 1.5.0，无需重装 App，PWA/APK 共用前端）：①主动陪伴与提醒：自然语言「提醒我…」、提醒管理、重要日子倒计时、早晚问候、今日小结、旧事回访、首页状态由真实事件驱动；②我的空间：聊天或表单创建目标/习惯/心情/共同回忆卡片，支持目标推进、习惯打卡、置顶与删除；③授权与审计：L0 直接执行并留痕 / L1 首次确认可授权本次·今天·一直 / L2 逐次确认，技能确认卡置于首页，控制台显示「它替我做了什么」并可撤销授权；④本地连接器：日程与备忘录增删、`.ics` 与 Markdown 导出；⑤人格与多模态：设置页可编辑小介绍/性格/兴趣/说话风格，Chat 支持 Web Speech 语音输入、宠物气泡点击朗读、TTS 自动朗读开关与思考/说话动态形象。新增 `src/core/companion.js`、`spaces.js`、`trust.js`、`connectors.js`、`tests/roadmap-five.test.js`；`npm test` 117/117 通过，真实浏览器完成五阶段交互验收
 - 2027-01-01：线上模型由智谱 GLM-4.7 切换为 Adaption 托管的 Qwen4 35B（`qwen4-35b-a3b`）：`wrangler.toml` 与 Pages 生产变量更新为 `https://api.prod.adaptionlabs.ai/api/v1`，新增 `LLM_REASONING_EFFORT=none` 透传 `reasoning_effort` 以关闭思考，避免反馈分类等 24-token 短输出返回空内容；`LLM_API_KEY` 已更新为 Adaption API Key（仅存 Cloudflare Secret）；线上真实聊天验证通过，测试账号已清理
 
 ---

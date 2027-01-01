@@ -185,10 +185,13 @@
               <div class="eyebrow">我的 AI</div>
               <h1 class="title"><span id="ownerName">我的宠物</span> <span class="tag-soft" id="companionTag">陪伴第 1 天</span></h1>
             </div>
-            <button type="button" class="knock-bell" id="knockBellBtn" aria-label="敲门提醒" title="敲门提醒">
-              <span aria-hidden="true">🔔</span>
-              <i class="knock-bell-count" id="knockBellCount" hidden>0</i>
-            </button>
+            <div class="head-actions">
+              <button type="button" class="home-space-btn" data-go="life" id="homeSpaceBtn">🗂 我的空间</button>
+              <button type="button" class="knock-bell" id="knockBellBtn" aria-label="敲门提醒" title="敲门提醒">
+                <span aria-hidden="true">🔔</span>
+                <i class="knock-bell-count" id="knockBellCount" hidden>0</i>
+              </button>
+            </div>
           </header>
 
           <div class="pet-stage">
@@ -247,10 +250,13 @@
             <button type="button" class="knock-banner-btn" id="knockBannerBtn">查看</button>
           </div>
 
+          <div id="homeTrustPending"></div>
+
           <div class="card chat-card">
             <div class="card-head"><span>和 <span id="chatPetName">宠物</span> 说说话</span> <em>只有你能看到</em></div>
             <div class="chat-list" id="chatList"></div>
             <form class="composer" id="chatForm" autocomplete="off">
+              <button type="button" class="composer-icon-btn" id="chatVoiceBtn" aria-label="语音输入" title="语音输入" hidden>🎤</button>
               <input id="chatInput" type="text" placeholder="说点什么…" maxlength="300">
               <button type="submit" id="chatSendBtn" aria-label="发送">↑</button>
             </form>
@@ -342,6 +348,18 @@
           <div id="friendsList"></div>
         </section>
 
+        <!-- ===== 我的空间：主动陪伴 / 目标卡片 / 日程备忘 / 授权审计 ===== -->
+        <section class="view" data-view="life">
+          <header class="page-head">
+            <div>
+              <div class="eyebrow">只属于你和它</div>
+              <h1 class="title">我的空间</h1>
+            </div>
+            <button class="text-btn" data-go="home">‹ 回首页</button>
+          </header>
+          <div id="lifeContent"></div>
+        </section>
+
         <!-- ===== 设置 ===== -->
         <section class="view" data-view="settings">
           <header class="page-head">
@@ -377,6 +395,30 @@
               <button type="button" class="ob-avatar settings-avatar" data-avatar="⭐">⭐</button>
             </div>
             <button class="primary-btn settings-btn" id="savePetBtn">保存宠物资料</button>
+          </div>
+
+          <div class="card settings-card">
+            <div class="card-head">它的人格 <em>你来定义它的样子</em></div>
+            <label class="ob-label" for="settingsPersonaTagline">小介绍</label>
+            <input class="ob-input" id="settingsPersonaTagline" type="text" maxlength="120" placeholder="比如：住在书房里的小机灵">
+            <label class="ob-label" for="settingsPersonaTraits">性格特点 <small class="room-edit-limit">最多 8 个，用逗号分隔</small></label>
+            <input class="ob-input" id="settingsPersonaTraits" type="text" maxlength="180" placeholder="比如：机灵，嘴硬，爱总结">
+            <label class="ob-label" for="settingsPersonaInterests">兴趣 <small class="room-edit-limit">最多 8 个，用逗号分隔</small></label>
+            <input class="ob-input" id="settingsPersonaInterests" type="text" maxlength="180" placeholder="比如：科幻小说，咖啡，夜聊">
+            <label class="ob-label" for="settingsPersonaStyle">说话风格</label>
+            <textarea class="ob-input room-edit-textarea" id="settingsPersonaStyle" maxlength="160" rows="2" placeholder="比如：干脆、爱用短句，偶尔讲个冷笑话"></textarea>
+            <button class="primary-btn settings-btn" id="savePersonaBtn">保存人格设定</button>
+          </div>
+
+          <div class="card settings-card">
+            <div class="card-head">声音与朗读</div>
+            <div class="settings-row">
+              <div>
+                <b>朗读它的回复</b>
+                <small>开启后自动用系统声音读出回复；也可以点聊天里的宠物气泡单独朗读</small>
+              </div>
+              <button type="button" class="switch-btn" id="ttsToggle" role="switch" aria-checked="false">关</button>
+            </div>
           </div>
 
           <div class="card settings-card">

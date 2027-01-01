@@ -20,6 +20,48 @@ import {
 } from './core/memory.js';
 import { looksLikePromptInjection } from './core/prompt-guard.js';
 import {
+  ensureCompanion,
+  buildCompanionView,
+  addReminder,
+  updateReminder,
+  completeReminder,
+  deleteReminder,
+  addImportantDate,
+  deleteImportantDate,
+  updateCompanionPreferences,
+  evaluateProactive,
+  parseReminderIntent,
+  formatShanghaiDateTime,
+} from './core/companion.js';
+import {
+  ensureSpaces,
+  buildSpacesView,
+  addSpaceCard,
+  updateSpaceCard,
+  parseSpaceIntent,
+} from './core/spaces.js';
+import {
+  ensureTrust,
+  buildTrustView,
+  actionSpec,
+  authorizeAction,
+  decideTrustRequest,
+  revokeGrant,
+  revokeAllGrants,
+  recordAudit,
+} from './core/trust.js';
+import {
+  ensureConnectors,
+  buildConnectorsView,
+  addCalendarEvent,
+  deleteCalendarEvent,
+  addNote,
+  updateNote,
+  deleteNote,
+  buildCalendarIcs,
+  buildNotesMarkdown,
+} from './core/connectors.js';
+import {
   LIMITS,
   countChars,
   moderationCategory,
@@ -163,6 +205,9 @@ export function createApp(options = {}) {
   const persist = options.persist !== false;
   const store = options.store || new JsonStore(options.stateFile || `${dataDir.replace(/[\\/]+$/, '')}/state.json`);
   const provider = options.provider || createProvider(options.env || (typeof process !== 'undefined' ? process.env : {}));
+  // 生产入口（Node server / Worker）都会传入 env，对这些入口启用技能授权闸门；
+  // 纯核心单元测试未传 env，保持旧的直接执行行为，便于独立测试技能本身。
+  const trustGatingEnabled = options.trustGating === true || Boolean(options.env);
   const turnDelayMs = options.turnDelayMs ?? 700;
   const maxTurns = options.maxTurns ?? 6;
   const now = typeof options.now === 'function' ? options.now : () => Date.now();
@@ -173,6 +218,15 @@ export function createApp(options = {}) {
   let settings = { autoVisit: saved?.settings?.autoVisit !== false };
   let daily = saved?.daily && typeof saved.daily === 'object' ? saved.daily : null;
   let lastOpenedDay = typeof saved?.lastOpenedDay === 'string' ? saved.lastOpenedDay : '';
+  let companion = ensureCompanion(saved?.companion || null);
+  let spaces = ensureSpaces(saved?.spaces || null);
+  let trust = ensureTrust(saved?.trust || null);
+  let connectors = ensureConnectors(saved?.connectors || null);
+  const nowMs = () => {
+    const value = typeof now === 'function' ? now() : Date.now();
+    const ms = value instanceof Date ? value.getTime() : Number(value);
+    return Number.isFinite(ms) ? ms : Date.now();
+  };
   const ownerAgentId = saved?.ownerAgentId || newId('agent');
 
   // ---------- 载入用户自己的宠物与房间；顺手清掉历史版本遗留的预置角色/房间 ----------
@@ -290,6 +344,10 @@ export function createApp(options = {}) {
     settings: { autoVisit: settings.autoVisit !== false },
     daily,
     lastOpenedDay,
+    companion,
+    spaces,
+    trust,
+    connectors,
     ownerAgentId,
     agents: [...agents.values()],
     rooms: registry.rooms,
@@ -410,6 +468,10 @@ export function createApp(options = {}) {
       activeChatting: engine.isChatting(activeRoomId),
       settings: { autoVisit: settings.autoVisit !== false },
       daily: daily && daily.day === today ? daily : null,
+      companion: buildCompanionView(companion, { owner: ownerCard, spaces, nowMs: nowMs() }),
+      spaces: buildSpacesView(spaces, nowMs()),
+      trust: buildTrustView(trust, nowMs()),
+      connectors: buildConnectorsView(connectors, nowMs()),
     };
   }
 
@@ -528,6 +590,370 @@ export function createApp(options = {}) {
     return snapshot();
   }
 
+  function pushPetMessage(text, extra = {}) {
+    const record = {
+      id: newId('msg'),
+      role: 'pet',
+      text: String(text ?? '').trim() || '嗯，我在听。',
+      ts: new Date(nowMs()).toISOString(),
+      ...extra,
+    };
+    chatLog.push(record);
+    if (chatLog.length > 200) chatLog.splice(0, chatLog.length - 200);
+    return record;
+  }
+
+  /** 主动陪伴：提醒 / 重要日子 / 偏好开关。 */
+  function updateCompanion(input = {}) {
+    input = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+    if (!onboarded) throw httpError(400, '请先完成宠物配置');
+    const action = String(input.action || '').trim();
+    if (action === 'addReminder') {
+      const item = addReminder(companion, input, nowMs());
+      journal.append('companion.reminder_added', { reminderId: item.id, dueAt: item.dueAt, repeat: item.repeat }, { agentId: ownerAgentId, scope: 'system' });
+      saveSoon();
+      return snapshot();
+    }
+    if (action === 'updateReminder') {
+      const item = updateReminder(companion, input, nowMs());
+      journal.append('companion.reminder_updated', { reminderId: item.id, dueAt: item.dueAt }, { agentId: ownerAgentId, scope: 'system' });
+      saveSoon();
+      return snapshot();
+    }
+    if (action === 'completeReminder') {
+      const item = completeReminder(companion, input.id, nowMs());
+      journal.append('companion.reminder_completed', { reminderId: item.id, status: item.status, dueAt: item.dueAt }, { agentId: ownerAgentId, scope: 'system' });
+      saveSoon();
+      return snapshot();
+    }
+    if (action === 'deleteReminder') {
+      const removed = deleteReminder(companion, input.id);
+      journal.append('companion.reminder_deleted', { reminderId: removed.id }, { agentId: ownerAgentId, scope: 'system' });
+      saveSoon();
+      return snapshot();
+    }
+    if (action === 'addDate') {
+      const item = addImportantDate(companion, input);
+      journal.append('companion.date_added', { dateId: item.id, date: item.date }, { agentId: ownerAgentId, scope: 'system' });
+      saveSoon();
+      return snapshot();
+    }
+    if (action === 'deleteDate') {
+      const removed = deleteImportantDate(companion, input.id);
+      journal.append('companion.date_deleted', { dateId: removed.id }, { agentId: ownerAgentId, scope: 'system' });
+      saveSoon();
+      return snapshot();
+    }
+    if (action === 'updatePreferences') {
+      const { touched } = updateCompanionPreferences(companion, input.preferences || input);
+      if (touched) {
+        journal.append('companion.preferences_updated', { preferences: { ...companion.preferences } }, { agentId: ownerAgentId, scope: 'system' });
+        saveSoon();
+      }
+      return snapshot();
+    }
+    throw httpError(400, '提醒操作不正确');
+  }
+
+  /**
+   * 前端定时/打开 App 时调用：按当前时间计算应送达的主动消息，幂等写入聊天记录。
+   */
+  function checkProactive() {
+    if (!onboarded) return { events: [], snapshot: snapshot() };
+    const ownerNow = agents.get(ownerAgentId) || createOwnerAgent(ownerAgentId);
+    const events = evaluateProactive({
+      companion,
+      owner: ownerNow,
+      chatLog,
+      spaces,
+      nowMs: nowMs(),
+    });
+    for (const event of events) {
+      pushPetMessage(event.message, { proactive: true, kind: event.kind, eventId: event.id });
+      journal.append('companion.delivered', {
+        eventId: event.id,
+        kind: event.kind,
+        title: event.title || '',
+      }, { agentId: ownerAgentId, scope: 'home' });
+    }
+    if (events.length) saveSoon();
+    return {
+      events: events.map((e) => ({ id: e.id, kind: e.kind, title: e.title || '', body: e.body || '', message: e.message || '' })),
+      snapshot: snapshot(),
+    };
+  }
+
+  /** 目标 / 习惯 / 心情 / 共同回忆卡片。 */
+  function spaceAction(input = {}) {
+    input = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+    if (!onboarded) throw httpError(400, '请先完成宠物配置');
+    const action = String(input.action || '').trim();
+    let card;
+    if (action === 'add') {
+      card = addSpaceCard(spaces, input, nowMs());
+      journal.append('space.card_added', { cardId: card.id, type: card.type, title: card.title }, { agentId: ownerAgentId, scope: 'system' });
+    } else if (action === 'delete' || action === 'checkin' || action === 'moodAdd' || action === 'memoryAdd' || action === 'update') {
+      card = updateSpaceCard(spaces, input, nowMs());
+      journal.append('space.card_updated', {
+        cardId: input.id || card.id || '',
+        action,
+      }, { agentId: ownerAgentId, scope: 'system' });
+    } else {
+      throw httpError(400, '空间操作不正确');
+    }
+    saveSoon();
+    return snapshot();
+  }
+
+  /** 主人自定义宠物性格、说话风格与兴趣。 */
+  function updatePersona(input = {}) {
+    input = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+    if (!onboarded) throw httpError(400, '请先完成宠物配置');
+    const ownerNow = agents.get(ownerAgentId) || createOwnerAgent(ownerAgentId);
+    agents.set(ownerAgentId, ownerNow);
+    if (!ownerNow.persona || typeof ownerNow.persona !== 'object') ownerNow.persona = {};
+    const cleanLine = (value, field, maxChars, optional = true) => {
+      const raw = requireText(value, { field, maxChars, moderation: true, allowEmpty: optional });
+      const clean = sanitizeOneLine(raw, maxChars);
+      if (looksLikePromptInjection(clean)) throw httpError(400, `${field}包含不安全内容，请换一种说法`);
+      return clean;
+    };
+    const cleanList = (value, field, maxItems, maxChars) => {
+      if (!Array.isArray(value)) throw httpError(400, `${field}格式不正确`);
+      const out = [];
+      const seen = new Set();
+      for (const raw of value) {
+        if (typeof raw !== 'string') throw httpError(400, `${field}格式不正确`);
+        if (!raw.trim()) continue;
+        const clean = cleanLine(raw, field, maxChars, false);
+        if (!clean) continue;
+        const key = clean.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(clean);
+        if (out.length > maxItems) throw httpError(400, `${field}最多 ${maxItems} 个`);
+      }
+      return out;
+    };
+    if (input.tagline !== undefined) ownerNow.persona.tagline = cleanLine(input.tagline, '小介绍', 120);
+    if (input.style !== undefined) ownerNow.persona.style = cleanLine(input.style, '说话风格', 160);
+    if (input.share !== undefined) ownerNow.persona.share = cleanLine(input.share, '回家分享口吻', 160);
+    if (input.traits !== undefined) ownerNow.persona.traits = cleanList(input.traits, '性格特点', 8, 20);
+    if (input.interests !== undefined) ownerNow.persona.interests = cleanList(input.interests, '兴趣', 8, 20);
+    ownerNow.persona.updatedByUserAt = new Date(nowMs()).toISOString();
+    journal.append('persona.updated', { agentId: ownerAgentId }, { agentId: ownerAgentId, scope: 'system' });
+    saveSoon();
+    return snapshot();
+  }
+
+  /** 日程 / 备忘录本地连接器（不连接外部账号，不写入第三方服务）。 */
+  function connectorAction(input = {}) {
+    input = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+    if (!onboarded) throw httpError(400, '请先完成宠物配置');
+    const action = String(input.action || '').trim();
+    if (action === 'calendarAdd') {
+      const item = addCalendarEvent(connectors, input, nowMs());
+      recordAudit(trust, { action: 'calendar.add', title: '日程', level: 'L0', summary: `添加日程「${item.title}」`, target: item.startAt, status: 'success' }, nowMs());
+      journal.append('connector.calendar_added', { eventId: item.id }, { agentId: ownerAgentId, scope: 'system' });
+    } else if (action === 'calendarDelete') {
+      const item = deleteCalendarEvent(connectors, input.id);
+      recordAudit(trust, { action: 'calendar.delete', title: '日程', level: 'L0', summary: `删除日程「${item.title}」`, target: item.startAt, status: 'success' }, nowMs());
+    } else if (action === 'noteAdd') {
+      const item = addNote(connectors, input, nowMs());
+      recordAudit(trust, { action: 'note.add', title: '备忘录', level: 'L0', summary: `写下备忘录「${item.title}」`, target: item.id, status: 'success' }, nowMs());
+      journal.append('connector.note_added', { noteId: item.id }, { agentId: ownerAgentId, scope: 'system' });
+    } else if (action === 'noteUpdate') {
+      const item = updateNote(connectors, input, nowMs());
+      recordAudit(trust, { action: 'note.update', title: '备忘录', level: 'L0', summary: `更新备忘录「${item.title}」`, target: item.id, status: 'success' }, nowMs());
+    } else if (action === 'noteDelete') {
+      const item = deleteNote(connectors, input.id);
+      recordAudit(trust, { action: 'note.delete', title: '备忘录', level: 'L0', summary: `删除备忘录「${item.title}」`, target: item.id, status: 'success' }, nowMs());
+    } else {
+      throw httpError(400, '连接器操作不正确');
+    }
+    saveSoon();
+    return snapshot();
+  }
+
+  /** 导出个人数据属于 L2，必须由调用方传入 confirm=true 做逐次确认。 */
+  function exportConnector(kind, { confirm = false } = {}) {
+    if (!onboarded) throw httpError(400, '请先完成宠物配置');
+    const ownerNow = agents.get(ownerAgentId) || createOwnerAgent(ownerAgentId);
+    if (kind === 'calendar') {
+      if (confirm !== true) throw httpError(409, '导出日程需要你明确确认');
+      const content = buildCalendarIcs({ connectors, companion, owner: ownerNow, nowMs: nowMs() });
+      recordAudit(trust, { action: 'calendar.export', level: 'L2', summary: '导出日历文件（.ics）', target: `${connectors.calendar.length} 个日程 / ${companion.reminders.length} 个提醒`, status: 'success' }, nowMs());
+      saveSoon();
+      return { ok: true, filename: 'lianchong-calendar.ics', mime: 'text/calendar;charset=utf-8', content, snapshot: snapshot() };
+    }
+    if (kind === 'notes') {
+      if (confirm !== true) throw httpError(409, '导出备忘录需要你明确确认');
+      const content = buildNotesMarkdown({ connectors, owner: ownerNow, nowMs: nowMs() });
+      recordAudit(trust, { action: 'notes.export', level: 'L2', summary: '导出备忘录文本（Markdown）', target: `${connectors.notes.length} 条备忘录`, status: 'success' }, nowMs());
+      saveSoon();
+      return { ok: true, filename: 'lianchong-notes.md', mime: 'text/markdown;charset=utf-8', content, snapshot: snapshot() };
+    }
+    throw httpError(404, '导出类型不存在');
+  }
+
+  /**
+   * 执行一个技能前统一走授权层：L0 直接执行并审计；L1 没有有效授权则挂起等待拍板。
+   */
+  async function executeSkillWithTrust(agent, skill, text) {
+    const spec = actionSpec(skill.id) || { level: 'L0', title: skill.name, description: '官方只读技能' };
+    const auth = authorizeAction(trust, {
+      action: skill.id,
+      summary: `帮你${skill.name}`,
+      target: String(text || '').slice(0, 120),
+      payload: { skillId: skill.id, text: String(text || '') },
+      nowMs: nowMs(),
+    });
+    if (!auth.allowed) {
+      saveSoon();
+      return {
+        ok: false,
+        pendingApproval: true,
+        text: auth.reply || '这件事需要你先同意一下。',
+        trustRequest: auth.request,
+      };
+    }
+    const result = await skills.execute(agent, skill.id, text);
+    recordAudit(trust, {
+      action: skill.id,
+      level: spec.level,
+      summary: `执行「${skill.name}」`,
+      target: String(text || '').slice(0, 120),
+      status: result && result.ok === false ? 'failed' : 'success',
+      detail: result && result.text ? String(result.text).slice(0, 200) : '',
+    }, nowMs());
+    saveSoon();
+    return result;
+  }
+
+  async function decideTrust(id, decision) {
+    if (!onboarded) throw httpError(400, '请先完成宠物配置');
+    const request = decideTrustRequest(trust, id, decision, nowMs());
+    if (request.status === 'denied') {
+      pushPetMessage('好，那这次就不做啦。');
+      saveSoon();
+      return { request: { id: request.id, status: request.status, decision: request.decision }, executed: null, snapshot: snapshot() };
+    }
+    if (request.status === 'approved' && request.payload && request.payload.skillId) {
+      const agent = agents.get(ownerAgentId);
+      let result = null;
+      try {
+        result = await skills.execute(agent, request.payload.skillId, request.payload.text || request.target || '');
+      } catch (err) {
+        result = { ok: false, text: '刚才那件事没做成，等会儿再试试吧。' };
+      }
+      recordAudit(trust, {
+        action: request.action,
+        level: request.level,
+        summary: `按你的授权执行「${request.title}」`,
+        target: request.target,
+        status: result && result.ok === false ? 'failed' : 'success',
+        detail: result && result.text ? String(result.text).slice(0, 200) : '',
+        requestId: request.id,
+      }, nowMs());
+      if (result && result.text) pushPetMessage(result.text);
+      saveSoon();
+      return {
+        request: { id: request.id, status: request.status, decision: request.decision },
+        executed: result ? { ok: result.ok !== false, text: result.text || '' } : null,
+        snapshot: snapshot(),
+      };
+    }
+    saveSoon();
+    return { request: { id: request.id, status: request.status, decision: request.decision }, executed: null, snapshot: snapshot() };
+  }
+
+  function revokeTrust(id) {
+    const grant = revokeGrant(trust, id, nowMs());
+    saveSoon();
+    return { grant: { id: grant.id, action: grant.action, revokedAt: grant.revokedAt }, snapshot: snapshot() };
+  }
+
+  function revokeAllTrust() {
+    const count = revokeAllGrants(trust, nowMs());
+    saveSoon();
+    return { count, snapshot: snapshot() };
+  }
+
+  function auditAction(action, entry = {}) {
+    const record = recordAudit(trust, {
+      action: action || 'action.unknown',
+      summary: entry.summary || '',
+      target: entry.target || '',
+      status: entry.status || 'success',
+      detail: entry.detail || '',
+      level: entry.level,
+      title: entry.title,
+    }, nowMs());
+    saveSoon();
+    return record;
+  }
+
+  /**
+   * 在宠物对话中处理「提醒我…」「建个目标：…」「记录心情：…」「记一个共同回忆：…」。
+   * 返回 null 表示交给普通聊天/技能/反馈流程。
+   */
+  function handleCompanionCommand(text) {
+    const reminderIntent = parseReminderIntent(text, nowMs());
+    if (reminderIntent) {
+      if (reminderIntent.needsTime) return { reply: reminderIntent.message };
+      try {
+        const item = addReminder(companion, reminderIntent, nowMs());
+        journal.append('companion.reminder_added', {
+          reminderId: item.id,
+          dueAt: item.dueAt,
+          repeat: item.repeat,
+          source: 'chat',
+        }, { agentId: ownerAgentId, scope: 'system' });
+        const repeatText = item.repeat === 'daily' ? '，每天重复' : item.repeat === 'weekly' ? '，每周重复' : '';
+        return { reply: `好，我记下了：${formatShanghaiDateTime(item.dueAt)}提醒你「${item.text}」${repeatText}。到时间我会主动叫你。` };
+      } catch (err) {
+        return { reply: err && err.message ? err.message : '这个提醒没记下来，再试一次吧。' };
+      }
+    }
+    const spaceIntent = parseSpaceIntent(text);
+    if (spaceIntent) {
+      try {
+        if (spaceIntent.type === 'mood' || spaceIntent.type === 'memory') {
+          const existing = spaces.cards.find((c) => c.type === spaceIntent.type);
+          if (existing) {
+            const action = spaceIntent.type === 'mood' ? 'moodAdd' : 'memoryAdd';
+            const body = spaceIntent.type === 'mood'
+              ? { id: existing.id, action, note: spaceIntent.text.slice(0, 200) }
+              : { id: existing.id, action, text: spaceIntent.text.slice(0, 200) };
+            updateSpaceCard(spaces, body, nowMs());
+          } else {
+            addSpaceCard(spaces, {
+              type: spaceIntent.type,
+              entryText: spaceIntent.text.slice(0, 200),
+              title: spaceIntent.type === 'mood' ? '今天的心情' : '我们的共同回忆',
+            }, nowMs());
+          }
+        } else {
+          const clippedTitle = spaceIntent.text.slice(0, 30);
+          addSpaceCard(spaces, {
+            type: spaceIntent.type,
+            title: clippedTitle,
+            note: spaceIntent.text.length > 30 ? spaceIntent.text.slice(0, 200) : '',
+          }, nowMs());
+        }
+        journal.append('space.card_added', {
+          type: spaceIntent.type,
+          source: 'chat',
+        }, { agentId: ownerAgentId, scope: 'system' });
+        const label = spaceIntent.type === 'goal' ? '目标' : spaceIntent.type === 'habit' ? '习惯' : spaceIntent.type === 'mood' ? '心情' : '共同回忆';
+        return { reply: `好，我把这件事放进「我的空间」的${label}卡片里了，之后可以在那里继续更新。` };
+      } catch (err) {
+        return { reply: err && err.message ? err.message : '这张卡片没记下来，再试一次吧。' };
+      }
+    }
+    return null;
+  }
+
   function getInternalMeta() {
     return {
       settings: { autoVisit: settings.autoVisit !== false },
@@ -596,7 +1022,14 @@ export function createApp(options = {}) {
   }
 
   async function chat(text, options = {}) {
-    const result = await pet.chat(ownerAgentId, text, options);
+    const callOptions = {
+      ...options,
+      handleCompanionCommand,
+    };
+    if (trustGatingEnabled) {
+      callOptions.executeSkill = async ({ agent, skill, text: skillText }) => executeSkillWithTrust(agent, skill, skillText);
+    }
+    const result = await pet.chat(ownerAgentId, text, callOptions);
     saveSoon();
     return result;
   }
@@ -643,6 +1076,10 @@ export function createApp(options = {}) {
     daily = null;
     lastOpenedDay = shanghaiDay(now());
     settings = { autoVisit: true };
+    companion = ensureCompanion(null);
+    spaces = ensureSpaces(null);
+    trust = ensureTrust(null);
+    connectors = ensureConnectors(null);
     owner.location = 'home';
     owner.skills = [...CORE_SKILL_IDS];
     owner.memory = { personal: [], relationships: {} };
@@ -711,6 +1148,10 @@ export function createApp(options = {}) {
     daily = null;
     lastOpenedDay = '';
     settings = { autoVisit: true };
+    companion = ensureCompanion(null);
+    spaces = ensureSpaces(null);
+    trust = ensureTrust(null);
+    connectors = ensureConnectors(null);
     registry.rooms = [createPrimaryRoom(ownerAgentId)];
     agents.clear();
     const freshOwner = createOwnerAgent(ownerAgentId);
@@ -966,6 +1407,17 @@ export function createApp(options = {}) {
     updateOwnerMemory,
     updateSettings,
     updateRoomSettings,
+    updateCompanion,
+    checkProactive,
+    spaceAction,
+    updatePersona,
+    connectorAction,
+    exportConnector,
+    decideTrust,
+    revokeTrust,
+    revokeAllTrust,
+    auditAction,
+    executeSkillWithTrust,
     getInternalMeta,
     setDaily,
     setLastOpenedDay,

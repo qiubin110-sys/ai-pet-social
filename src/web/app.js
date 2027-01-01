@@ -59,6 +59,16 @@
   var knockPermissionBusy = false;
   var pendingOpenKnock = false;
   var KNOCK_TOKEN_STORAGE_KEY = 'lianchong_knock_device_token';
+  var TTS_ENABLED_STORAGE_KEY = 'lianchong_tts_enabled';
+  var ttsEnabled = false;
+  try { ttsEnabled = window.localStorage && window.localStorage.getItem(TTS_ENABLED_STORAGE_KEY) === '1'; } catch (e) { ttsEnabled = false; }
+  var proactivePollTimer = null;
+  var proactiveBusy = false;
+  var proactiveRetryTimer = null;
+  var lifeBusy = false;
+  var voiceRecognition = null;
+  var voiceRecording = false;
+  var petAnimTimer = null;
 
   var onboarding = null;
   var obStep = 1;
@@ -235,6 +245,7 @@
       t.classList.toggle('active', t.getAttribute('data-go') === view);
     });
     if (view === 'watch') scrollFeedToBottom();
+    if (view === 'life') renderLife();
   }
 
   function getActiveRoom() {
@@ -341,6 +352,8 @@
       pollTimer = null;
     }
     stopKnockPolling();
+    stopProactivePolling();
+    stopPetSpeech();
     lastKnockBadgeCount = -1;
     knockPanelOpen = false;
     pollBusy = false;
@@ -422,6 +435,7 @@
       revealMainAfterRender();
       connectSSE();
       startKnockPolling();
+      startProactivePolling();
       maybeTriggerDaily();
       if (pendingOpenKnock) {
         pendingOpenKnock = false;
@@ -586,6 +600,8 @@
     renderSettings();
     renderTabs();
     renderKnockUi();
+    renderHomeTrustPending();
+    if (currentView === 'life' && !lifeFormFocused()) renderLife();
   }
 
   function renderShellNames() {
@@ -776,7 +792,13 @@
     var roomOfLocation = o.locationRoomId ? getRoom(o.locationRoomId) : null;
     var hostVisits = (state.visits || []).filter(function (v) { return v.role === 'host'; });
     var unreadHost = hostVisits.filter(function (v) { return v.unread; });
-    if (dailyBusy || (todayDaily && todayDaily.status === 'visiting')) {
+    var proactiveStatus = state.companion && state.companion.homeStatus;
+    if (proactiveStatus && proactiveStatus.kind && proactiveStatus.kind !== 'idle') {
+      title = proactiveStatus.title || title;
+      sub = proactiveStatus.sub || sub;
+      goText = '我的空间';
+      goView = 'life';
+    } else if (dailyBusy || (todayDaily && todayDaily.status === 'visiting')) {
       title = o.name + ' 今天自己出门中…';
       sub = '正走去朋友家，等它回来告诉你今天发生了什么';
       goText = '出门中';
@@ -835,6 +857,10 @@
       }).join('');
     }
     scrollChatToBottom();
+    if (!sending) {
+      var petStage = $('.pet-stage');
+      if (petStage) petStage.classList.remove('is-thinking');
+    }
   }
 
   function renderProposalCard(p) {
@@ -856,6 +882,329 @@
     '</div>';
   }
 
+  function formatLifeTime(iso, withTime) {
+    if (!iso) return '';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    function pad(n) { return n < 10 ? '0' + n : '' + n; }
+    return (d.getMonth() + 1) + '月' + d.getDate() + '日' + (withTime === false ? '' : ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()));
+  }
+
+  function toLocalDatetimeValue(minutesFromNow) {
+    var d = new Date(Date.now() + (Number(minutesFromNow) || 60) * 60000);
+    d.setSeconds(0, 0);
+    function pad(n) { return n < 10 ? '0' + n : '' + n; }
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
+  function trustStatusLabel(status) {
+    if (status === 'pending') return '待确认';
+    if (status === 'approved') return '已允许';
+    if (status === 'denied') return '已取消';
+    if (status === 'failed') return '失败';
+    if (status === 'revoked') return '已撤销';
+    return '已完成';
+  }
+
+  function trustPendingCardHtml(req, compact) {
+    if (!req || !req.id) return '';
+    var isL2 = req.level === 'L2';
+    var actions = '<button type="button" class="trust-primary" data-trust-id="' + esc(req.id) + '" data-trust-decision="once">允许本次</button>';
+    if (!isL2) {
+      actions += '<button type="button" data-trust-id="' + esc(req.id) + '" data-trust-decision="day">今天不再问</button>';
+      actions += '<button type="button" data-trust-id="' + esc(req.id) + '" data-trust-decision="always">一直允许</button>';
+    }
+    actions += '<button type="button" class="trust-deny" data-trust-id="' + esc(req.id) + '" data-trust-decision="deny">取消</button>';
+    return '<div class="trust-card">' +
+      '<div class="trust-card-top"><span>🔐</span><b>' + esc(req.title || '需要你拍板') + '</b><span class="tag-soft">' + esc(req.level || 'L1') + '</span></div>' +
+      '<small>' + esc(req.description || '这个动作需要你先确认') + '</small>' +
+      (req.summary ? '<p class="hint" style="margin:5px 0 0">它想：' + esc(req.summary) + '</p>' : '') +
+      (req.target && !compact ? '<p class="hint" style="margin:3px 0 0;word-break:break-word">对象：' + esc(String(req.target).slice(0, 100)) + '</p>' : '') +
+      '<div class="trust-actions">' + actions + '</div>' +
+    '</div>';
+  }
+
+  function renderHomeTrustPending() {
+    var box = $('#homeTrustPending');
+    if (!box) return;
+    var pending = (state && state.trust && Array.isArray(state.trust.pending)) ? state.trust.pending : [];
+    box.innerHTML = pending.slice(0, 2).map(function (r) { return trustPendingCardHtml(r, true); }).join('');
+  }
+
+  function handleTrustDecision(id, decision) {
+    if (!id || lifeBusy) return;
+    lifeBusy = true;
+    api('/api/trust/request', { method: 'POST', body: { id: id, decision: decision } }).then(function (res) {
+      if (res && res.state) applySnapshot(res.state);
+      if (res && res.executed && res.executed.text) showToast(res.executed.text.slice(0, 60));
+      else if (decision === 'deny') showToast('好，这次不做了');
+      else showToast(decision === 'once' ? '已允许本次' : decision === 'day' ? '今天不再询问' : '已允许');
+    }).catch(function (err) {
+      showToast('处理失败：' + err.message);
+    }).finally(function () { lifeBusy = false; });
+  }
+
+  function revokeTrustGrant(id) {
+    if (!id || lifeBusy) return;
+    lifeBusy = true;
+    api('/api/trust/revoke', { method: 'POST', body: { id: id } }).then(function (res) {
+      if (res && res.state) applySnapshot(res.state);
+      showToast('已撤销这条授权');
+    }).catch(function (err) { showToast('撤销失败：' + err.message); }).finally(function () { lifeBusy = false; });
+  }
+
+  function revokeAllTrustGrants() {
+    if (lifeBusy) return;
+    lifeBusy = true;
+    api('/api/trust/revoke-all', { method: 'POST', body: {} }).then(function (res) {
+      if (res && res.state) applySnapshot(res.state);
+      showToast('已撤销全部有效授权');
+    }).catch(function (err) { showToast('撤销失败：' + err.message); }).finally(function () { lifeBusy = false; });
+  }
+
+  function showProactiveBrowserNotice(ev) {
+    try {
+      if (typeof Notification === 'undefined') return;
+      if (Notification.permission !== 'granted') return;
+      if (!document.hidden) return;
+      new Notification(ev.title || '它来找你啦', { body: ev.body || ev.message || '' });
+    } catch (e) {}
+  }
+
+  function setPetStageClass(cls, ms) {
+    var stage = $('.pet-stage');
+    if (!stage) return;
+    stage.classList.remove('is-thinking', 'is-speaking');
+    if (!cls) return;
+    stage.classList.add(cls);
+    if (petAnimTimer) clearTimeout(petAnimTimer);
+    if (ms) petAnimTimer = setTimeout(function () { stage.classList.remove(cls); }, ms);
+  }
+
+  function stopPetSpeech() {
+    try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) {}
+    var stage = $('.pet-stage');
+    if (stage) stage.classList.remove('is-speaking');
+  }
+
+  function speakPetText(text) {
+    var clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    if (typeof window === 'undefined' || !window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') {
+      showToast('当前设备不支持系统朗读');
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      var u = new SpeechSynthesisUtterance(clean);
+      u.lang = 'zh-CN';
+      u.rate = 1.04;
+      u.pitch = 1.08;
+      var voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+      var zh = voices.find(function (v) { return v && /^zh/i.test(v.lang || ''); });
+      if (zh) u.voice = zh;
+      u.onstart = function () { setPetStageClass('is-speaking', Math.min(9000, 1200 + clean.length * 180)); };
+      u.onend = function () { setPetStageClass('', 0); };
+      u.onerror = function () { setPetStageClass('', 0); };
+      window.speechSynthesis.speak(u);
+    } catch (e) {
+      showToast('系统朗读没有成功');
+    }
+  }
+
+  function runProactiveCheck() {
+    if (!state || !state.onboarded || !currentUser || proactiveBusy) return;
+    if (sending || visiting) return;
+    if (dailyBusy) {
+      if (proactiveRetryTimer) clearTimeout(proactiveRetryTimer);
+      proactiveRetryTimer = setTimeout(function () { proactiveRetryTimer = null; runProactiveCheck(); }, 5000);
+      return;
+    }
+    proactiveBusy = true;
+    api('/api/companion/check', { method: 'POST', body: {} }).then(function (res) {
+      if (res && res.state) applySnapshot(res.state);
+      var events = (res && Array.isArray(res.events)) ? res.events : [];
+      if (events.length) {
+        var last = events[events.length - 1];
+        showToast(last.title || '它来找你啦');
+        events.forEach(showProactiveBrowserNotice);
+        if (ttsEnabled && last.message) speakPetText(last.message);
+        setPetStageClass('is-speaking', 2800);
+      }
+    }).catch(function (err) {
+      if (err && err.status === 409 && currentUser) {
+        if (proactiveRetryTimer) clearTimeout(proactiveRetryTimer);
+        proactiveRetryTimer = setTimeout(function () { proactiveRetryTimer = null; runProactiveCheck(); }, 5000);
+      }
+    }).finally(function () { proactiveBusy = false; });
+  }
+
+  function startProactivePolling() {
+    stopProactivePolling();
+    if (!state || !state.onboarded) return;
+    setTimeout(function () { runProactiveCheck(); }, 1500);
+    proactivePollTimer = setInterval(runProactiveCheck, 60000);
+  }
+
+  function stopProactivePolling() {
+    if (proactivePollTimer) { clearInterval(proactivePollTimer); proactivePollTimer = null; }
+    if (proactiveRetryTimer) { clearTimeout(proactiveRetryTimer); proactiveRetryTimer = null; }
+    proactiveBusy = false;
+  }
+
+  function lifeFormFocused() {
+    var active = document.activeElement;
+    if (!active) return false;
+    var box = $('#lifeContent');
+    if (!box || !box.contains(active)) return false;
+    var tag = (active.tagName || '').toLowerCase();
+    return tag === 'input' || tag === 'textarea' || tag === 'select';
+  }
+
+  function lifePost(path, body, okMessage) {
+    if (lifeBusy) return;
+    lifeBusy = true;
+    api(path, { method: 'POST', body: body }).then(function (res) {
+      if (res && res.state) applySnapshot(res.state);
+      if (currentView === 'life') renderLife();
+      if (okMessage) showToast(okMessage);
+      return res;
+    }).catch(function (err) {
+      showToast('操作失败：' + err.message);
+    }).finally(function () { lifeBusy = false; });
+  }
+
+  function renderLife() {
+    if (!state || !state.owner) return;
+    var box = $('#lifeContent');
+    if (!box) return;
+    var comp = state.companion || {};
+    var prefs = comp.preferences || {};
+    var status = comp.homeStatus || { title: '它在家里等你', sub: '' };
+    var reminders = comp.reminders || [];
+    var dates = comp.importantDates || [];
+    var cards = (state.spaces && state.spaces.cards) || [];
+    var conn = state.connectors || {};
+    var cal = conn.calendar || [];
+    var notes = conn.notes || [];
+    var trust = state.trust || {};
+    var html = '';
+
+    // 1) 今日陪伴
+    html += '<div class="card life-section">' +
+      '<div class="card-head"><span>今日陪伴</span><em>由真实提醒和日子驱动</em></div>' +
+      '<div class="life-list-item"><div class="life-list-item-main"><b>' + esc(status.title || '') + '</b><small>' + esc(status.sub || '') + '</small></div></div>' +
+      '<div class="life-pref-grid">' +
+        [['morning', '早安问候'], ['evening', '晚间小结'], ['memoryFollowup', '旧事回访'], ['importantDates', '重要日子']].map(function (p) {
+          return '<button type="button" class="life-pref-btn' + (prefs[p[0]] !== false ? ' on' : '') + '" data-companion-pref="' + p[0] + '">' + p[1] + (prefs[p[0]] !== false ? ' · 开' : ' · 关') + '</button>';
+        }).join('') +
+      '</div>' +
+      '<p class="life-sub">主动消息在你打开 App 或停留时送达；同一条提醒 / 同一天问候只出现一次。</p>' +
+      '<form id="lifeReminderForm" class="life-form" autocomplete="off">' +
+        '<div class="life-form-row"><input id="lifeReminderText" class="life-input" type="text" maxlength="80" placeholder="要提醒你的事，比如：晚上九点吃药" required></div>' +
+        '<div class="life-form-row"><input id="lifeReminderDue" class="life-input" type="datetime-local" value="' + esc(toLocalDatetimeValue(60)) + '" required><select id="lifeReminderRepeat" class="life-select"><option value="none">不重复</option><option value="daily">每天</option><option value="weekly">每周</option></select></div>' +
+        '<div class="life-form-row"><button type="submit" class="life-btn primary">添加提醒</button><button type="button" class="life-btn" data-companion-check-now>立即检查主动消息</button></div>' +
+      '</form>' +
+      '<div class="life-list">' +
+        (reminders.length ? reminders.map(function (r) {
+          return '<div class="life-list-item"><div class="life-list-item-main"><b>⏰ ' + esc(r.text) + '</b><small>' + esc(r.dueLabel || formatLifeTime(r.dueAt)) + (r.overdue ? ' · 已到时间' : '') + (r.repeat === 'daily' ? ' · 每天' : r.repeat === 'weekly' ? ' · 每周' : '') + '</small></div>' +
+            '<div class="life-item-actions"><button type="button" class="space-action-btn primary" data-reminder-complete="' + esc(r.id) + '">完成</button><button type="button" class="space-action-btn danger" data-reminder-delete="' + esc(r.id) + '">删除</button></div></div>';
+        }).join('') : '<div class="life-empty">还没有提醒。可以直接对宠物说「提醒我明天上午9点开会」，也可以在下面添加。</div>') +
+      '</div>' +
+      '<form id="lifeDateForm" class="life-form" autocomplete="off">' +
+        '<div class="life-form-row"><input id="lifeDateTitle" class="life-input" type="text" maxlength="40" placeholder="重要日子，比如：生日" required><input id="lifeDateValue" class="life-input" type="text" maxlength="10" placeholder="MM-DD 或 YYYY-MM-DD" required><button type="submit" class="life-btn">记下</button></div>' +
+      '</form>' +
+      '<div class="life-list">' +
+        (dates.length ? dates.map(function (d) {
+          var daysText = d.daysUntil === 0 ? '就是今天' : ('还有 ' + d.daysUntil + ' 天');
+          return '<div class="life-list-item"><div class="life-list-item-main"><b>📅 ' + esc(d.title) + '</b><small>' + esc(d.nextDate) + ' · ' + daysText + (d.note ? ' · ' + esc(d.note) : '') + '</small></div><div class="life-item-actions"><button type="button" class="space-action-btn danger" data-date-delete="' + esc(d.id) + '">删除</button></div></div>';
+        }).join('') : '<div class="life-empty">记下生日、纪念日或重要约定，临近时它会提醒你。</div>') +
+      '</div>' +
+    '</div>';
+
+    // 2) 我的空间卡片
+    var icons = { goal: '🎯', habit: '🌱', mood: '🌤️', memory: '📸' };
+    html += '<div class="card life-section">' +
+      '<div class="card-head"><span>我的手账空间</span><em>' + cards.length + ' 张卡片</em></div>' +
+      '<p class="life-sub">也可以在聊天里说「建一个目标：…」「建一个习惯：…」「记录心情：…」「记一个共同回忆：…」。</p>' +
+      '<form id="lifeSpaceForm" class="life-form" autocomplete="off">' +
+        '<div class="life-form-row"><select id="lifeSpaceType" class="life-select"><option value="goal">🎯 目标</option><option value="habit">🌱 习惯</option><option value="mood">🌤️ 心情</option><option value="memory">📸 共同回忆</option></select><input id="lifeSpaceText" class="life-input" type="text" maxlength="200" placeholder="目标/习惯写标题；心情/回忆写内容…" required><button type="submit" class="life-btn primary">添加</button></div>' +
+      '</form>' +
+      '<div class="space-grid">' +
+        (cards.length ? cards.map(function (card) {
+          var body = '';
+          var actions = '';
+          if (card.type === 'goal') {
+            body = '<div class="space-card-body"><div class="space-progress"><i style="width:' + Math.max(0, Math.min(100, Number(card.progress) || 0)) + '%"></i></div><small>进度 ' + (Number(card.progress) || 0) + '% · ' + (card.status === 'done' ? '已完成' : card.status === 'paused' ? '暂停中' : '进行中') + (card.dueDate ? ' · 目标日 ' + esc(card.dueDate) : '') + '</small>' + (card.note ? '<div class="space-entry">' + esc(card.note) + '</div>' : '') + '</div>';
+            actions = '<button type="button" class="space-action-btn" data-space-progress="' + esc(card.id) + '" data-delta="10">推进 10%</button>' + (card.status !== 'done' ? '<button type="button" class="space-action-btn primary" data-space-done="' + esc(card.id) + '">完成</button>' : '');
+          } else if (card.type === 'habit') {
+            body = '<div class="space-card-body"><small>连续 ' + (Number(card.streak) || 0) + ' 天 · ' + (card.checkedToday ? '今天已打卡 ✓' : '今天还没打卡') + '</small>' + (card.note ? '<div class="space-entry">' + esc(card.note) + '</div>' : '') + '</div>';
+            actions = '<button type="button" class="space-action-btn ' + (card.checkedToday ? '' : 'primary') + '" data-space-checkin="' + esc(card.id) + '">' + (card.checkedToday ? '取消今日打卡' : '今天打卡') + '</button>';
+          } else {
+            var entries = card.entries || [];
+            var entryHtml = entries.length ? '<div class="space-entries">' + entries.slice(0, 4).map(function (e) {
+              var prefix = card.type === 'mood' ? ((e.mood || '🙂') + ' ' + esc(e.day || '')) : esc(e.day || '');
+              return '<div class="space-entry"><small>' + prefix + '</small>' + (card.type === 'mood' ? esc(e.note || '') : esc(e.text || '')) + '</div>';
+            }).join('') + '</div>' : '<div class="space-card-body"><small>还没有记录，下面添加一条，或直接对它说。</small></div>';
+            body = '<div class="space-card-body">' + entryHtml + '</div>';
+          }
+          return '<div class="space-card"><div class="space-card-head"><span class="space-card-emoji">' + icons[card.type] + '</span><div class="space-card-title"><b>' + esc(card.title) + (card.pinned ? ' 📌' : '') + '</b><small>' + (card.type === 'goal' ? '目标' : card.type === 'habit' ? '习惯' : card.type === 'mood' ? '心情' : '共同回忆') + '</small></div></div>' + body +
+            '<div class="space-card-actions">' + actions +
+              '<button type="button" class="space-action-btn" data-space-pin="' + esc(card.id) + '" data-space-pin-next="' + (card.pinned ? '0' : '1') + '">' + (card.pinned ? '取消置顶' : '置顶') + '</button>' +
+              '<button type="button" class="space-action-btn danger" data-space-delete="' + esc(card.id) + '">删除</button>' +
+            '</div></div>';
+        }).join('') : '<div class="life-empty">这里还空着，先建一个目标或记下今天的心情吧。</div>') +
+      '</div>' +
+    '</div>';
+
+    // 3) 日程与备忘
+    html += '<div class="card life-section">' +
+      '<div class="card-head"><span>日程与备忘录</span><em>本地连接器 · 不连外部账号</em></div>' +
+      '<p class="life-sub">日程、提醒和重要日子可以导出成 .ics；备忘录可以导出为 Markdown。导出属于个人数据操作，会再向你确认一次。</p>' +
+      '<div class="life-form-row"><button type="button" class="life-btn" data-export-kind="calendar">导出日程 .ics</button><button type="button" class="life-btn" data-export-kind="notes">导出备忘录 .md</button></div>' +
+      '<form id="lifeCalendarForm" class="life-form" autocomplete="off">' +
+        '<div class="life-form-row"><input id="lifeCalTitle" class="life-input" type="text" maxlength="60" placeholder="日程标题，比如：项目评审" required></div>' +
+        '<div class="life-form-row"><input id="lifeCalStart" class="life-input" type="datetime-local" value="' + esc(toLocalDatetimeValue(120)) + '" required><input id="lifeCalNote" class="life-input" type="text" maxlength="200" placeholder="备注（可选）"><button type="submit" class="life-btn primary">加日程</button></div>' +
+      '</form>' +
+      '<div class="life-list">' +
+        (cal.length ? cal.map(function (ev) {
+          return '<div class="life-list-item"><div class="life-list-item-main"><b>📆 ' + esc(ev.title) + '</b><small>' + esc(formatLifeTime(ev.startAt)) + (ev.endAt ? ' – ' + esc(formatLifeTime(ev.endAt)) : '') + (ev.note ? ' · ' + esc(ev.note) : '') + '</small></div><div class="life-item-actions"><button type="button" class="space-action-btn danger" data-calendar-delete="' + esc(ev.id) + '">删除</button></div></div>';
+        }).join('') : '<div class="life-empty">还没有手动日程。</div>') +
+      '</div>' +
+      '<form id="lifeNoteForm" class="life-form" autocomplete="off">' +
+        '<div class="life-form-row"><input id="lifeNoteTitle" class="life-input" type="text" maxlength="40" placeholder="备忘录标题" required></div>' +
+        '<textarea id="lifeNoteContent" class="life-textarea" maxlength="1000" placeholder="记下任何想留给它、也留给自己的事…" required></textarea>' +
+        '<div class="life-form-row"><input id="lifeNoteTags" class="life-input" type="text" maxlength="80" placeholder="标签，用逗号分隔（可选）"><button type="submit" class="life-btn primary">保存备忘</button></div>' +
+      '</form>' +
+      '<div class="life-list">' +
+        (notes.length ? notes.map(function (n) {
+          var tags = (n.tags || []).map(function (t) { return '#' + t; }).join(' ');
+          return '<div class="life-list-item"><div class="life-list-item-main"><b>📝 ' + esc(n.title) + (n.pinned ? ' 📌' : '') + '</b><small>' + (tags ? esc(tags) + ' · ' : '') + esc(String(n.content || '').slice(0, 120)) + '</small></div><div class="life-item-actions"><button type="button" class="space-action-btn" data-note-pin="' + esc(n.id) + '" data-note-pin-next="' + (n.pinned ? '0' : '1') + '">' + (n.pinned ? '取消置顶' : '置顶') + '</button><button type="button" class="space-action-btn danger" data-note-delete="' + esc(n.id) + '">删除</button></div></div>';
+        }).join('') : '<div class="life-empty">还没有备忘录。</div>') +
+      '</div>' +
+    '</div>';
+
+    // 4) 授权与审计
+    var pending = trust.pending || [];
+    var grants = trust.grants || [];
+    var audit = trust.audit || [];
+    html += '<div class="card life-section">' +
+      '<div class="card-head"><span>授权与审计</span><em>它替我做了什么</em></div>' +
+      '<p class="life-sub">L0 直接执行并记账；L1 首次要你拍板，可允许本次/今天/一直；L2（如导出个人数据）每次都要确认。高风险操作不开放。</p>' +
+      (pending.length ? pending.map(function (r) { return trustPendingCardHtml(r, false); }).join('') : '<div class="life-empty">现在没有等你确认的动作。</div>') +
+      '<div style="margin-top:8px">' + (grants.length ? grants.map(function (g) {
+        return '<span class="grant-chip">' + esc(g.title || g.action) + ' · ' + (g.scope === 'day' ? '今天' : '一直') + '<button type="button" data-revoke-grant="' + esc(g.id) + '">撤销</button></span>';
+      }).join('') + '<button type="button" class="space-action-btn danger" data-revoke-all style="margin-top:6px">撤销全部授权</button>' : '') + '</div>' +
+      '<div class="life-list" style="margin-top:6px">' +
+        (audit.length ? audit.slice(0, 20).map(function (a) {
+          return '<div class="audit-item"><i class="audit-dot ' + esc(a.status || 'success') + '"></i><div class="audit-main"><b>' + esc(a.title || a.action) + ' · ' + esc(trustStatusLabel(a.status)) + '</b><small>' + esc(a.summary || '') + (a.target ? ' · ' + esc(String(a.target).slice(0, 60)) : '') + ' · ' + esc(formatLifeTime(a.createdAt)) + '</small></div></div>';
+        }).join('') : '<div class="life-empty">还没有动作记录。使用技能、串门或导出时，这里会自动留痕。</div>') +
+      '</div>' +
+    '</div>';
+
+    box.innerHTML = html;
+  }
+
   function scrollChatToBottom() {
     var list = $('#chatList');
     if (!list) return;
@@ -866,6 +1215,7 @@
   }
 
   function renderTypingInChat() {
+    setPetStageClass('is-thinking', 0);
     var list = $('#chatList');
     if (!list) return;
     var old = $('.typing-row', list);
@@ -2043,10 +2393,17 @@
     api('/api/chat', { method: 'POST', body: Object.assign({ text: clean }, feedbackContextPayload(currentView || 'home')) }).then(function (res) {
       if (res.learnedSkill) showToast(state.owner.name + ' 自己学会了「' + res.learnedSkill.name + '」');
       else if (res.proposal && res.proposal.status === 'pending') showToast(state.owner.name + ' 想学新技能，等你批准');
+      else if (res.trustRequest) showToast('这件事需要你先拍板一下');
       if (input && input.value.trim() === clean) input.value = '';
-      return refreshState();
+      return refreshState().then(function () {
+        if (res && res.reply) {
+          if (ttsEnabled) speakPetText(res.reply);
+          else setPetStageClass('is-speaking', 1800);
+        }
+      });
     }).catch(function (err) {
       showToast('发送失败：' + err.message);
+      setPetStageClass('', 0);
       // 失败时保留草稿，不清空输入框
       if (input && !input.value && draft) input.value = draft;
       return refreshState().catch(function () {});
@@ -3284,6 +3641,23 @@
       var ownerMemTotal = Number(ownerMem.total) || 0;
       ownerMemSummaryEl.textContent = ownerMemTotal ? ('已记住 ' + ownerMemTotal + ' 条') : '还没记下';
     }
+    var persona = o.persona || {};
+    var personaFields = [
+      ['#settingsPersonaTagline', persona.tagline || ''],
+      ['#settingsPersonaTraits', (persona.traits || []).join('，')],
+      ['#settingsPersonaInterests', (persona.interests || []).join('，')],
+      ['#settingsPersonaStyle', persona.style || ''],
+    ];
+    personaFields.forEach(function (pair) {
+      var el = $(pair[0]);
+      if (el && document.activeElement !== el) el.value = pair[1];
+    });
+    var ttsToggle = $('#ttsToggle');
+    if (ttsToggle) {
+      ttsToggle.textContent = ttsEnabled ? '开' : '关';
+      ttsToggle.setAttribute('aria-checked', ttsEnabled ? 'true' : 'false');
+      ttsToggle.classList.toggle('on', ttsEnabled);
+    }
     var toggle = $('#autoVisitToggle');
     if (toggle) {
       var on = !(state.settings && state.settings.autoVisit === false);
@@ -3321,6 +3695,186 @@
     }).finally(function () {
       if (btn) { btn.disabled = false; btn.textContent = '保存宠物资料'; }
     });
+  }
+
+  function splitLifeList(value) {
+    return String(value || '').split(/[，,、\n]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+  }
+
+  function savePersonaSettings() {
+    if (!state || !state.owner) return;
+    var btn = $('#savePersonaBtn');
+    if (btn) { btn.disabled = true; btn.textContent = '正在保存…'; }
+    var body = {
+      tagline: ($('#settingsPersonaTagline') || {}).value || '',
+      traits: splitLifeList(($('#settingsPersonaTraits') || {}).value || ''),
+      interests: splitLifeList(($('#settingsPersonaInterests') || {}).value || ''),
+      style: ($('#settingsPersonaStyle') || {}).value || '',
+    };
+    api('/api/settings/persona', { method: 'POST', body: body }).then(function (res) {
+      if (res && res.state) applySnapshot(res.state);
+      showToast('它的人格设定已保存');
+    }).catch(function (err) {
+      showToast('保存失败：' + err.message);
+    }).finally(function () {
+      if (btn) { btn.disabled = false; btn.textContent = '保存人格设定'; }
+    });
+  }
+
+  function toggleTts() {
+    ttsEnabled = !ttsEnabled;
+    try { window.localStorage && window.localStorage.setItem(TTS_ENABLED_STORAGE_KEY, ttsEnabled ? '1' : '0'); } catch (e) {}
+    if (!ttsEnabled) stopPetSpeech();
+    renderSettings();
+    showToast(ttsEnabled ? '已开启朗读，它的回复会用系统声音读出来' : '已关闭自动朗读；点宠物气泡仍可单独听');
+  }
+
+  function setupVoiceInput() {
+    var btn = $('#chatVoiceBtn');
+    if (!btn) return;
+    var Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) {
+      btn.hidden = true;
+      return;
+    }
+    btn.hidden = false;
+    btn.addEventListener('click', function () {
+      if (voiceRecording && voiceRecognition) {
+        try { voiceRecognition.stop(); } catch (e) {}
+        return;
+      }
+      try {
+        voiceRecognition = new Recognition();
+        voiceRecognition.lang = 'zh-CN';
+        voiceRecognition.interimResults = false;
+        voiceRecognition.maxAlternatives = 1;
+        voiceRecognition.continuous = false;
+        voiceRecognition.onstart = function () {
+          voiceRecording = true;
+          btn.classList.add('recording');
+          btn.textContent = '⏹';
+          showToast('正在听你说话…');
+        };
+        voiceRecognition.onresult = function (event) {
+          var text = '';
+          try { text = event.results[0][0].transcript || ''; } catch (e) {}
+          text = String(text).trim();
+          var input = $('#chatInput');
+          if (!text) return;
+          if (input) input.value = text;
+          if (text) submitChat(text);
+        };
+        voiceRecognition.onerror = function (event) {
+          if (event && event.error === 'not-allowed') showToast('没有麦克风权限，请在浏览器设置里允许');
+          else if (event && event.error === 'no-speech') showToast('没听到声音，再说一次吧');
+          else showToast('语音没听清，再试一次吧');
+        };
+        voiceRecognition.onend = function () {
+          voiceRecording = false;
+          btn.classList.remove('recording');
+          btn.textContent = '🎤';
+        };
+        voiceRecognition.start();
+      } catch (e) {
+        if (voiceRecognition && voiceRecognition.state === 'listening') {
+          try { voiceRecognition.stop(); } catch (e2) {}
+        }
+        showToast('当前环境无法使用语音输入');
+      }
+    });
+  }
+
+  function downloadLifeFile(filename, mime, content) {
+    try {
+      var blob = new Blob([content], { type: mime || 'text/plain;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = filename || 'lianchong-export.txt';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { try { a.remove(); } catch (e) {} URL.revokeObjectURL(url); }, 500);
+    } catch (e) {
+      showToast('导出文件下载失败，请再试一次');
+    }
+  }
+
+  function triggerLifeExport(kind) {
+    if (!kind || lifeBusy) return;
+    var label = kind === 'calendar' ? '日程' : '备忘录';
+    var confirmed = false;
+    try {
+      confirmed = window.confirm('导出会把你的个人' + label + '整理成文件，确认现在导出吗？');
+    } catch (e) { confirmed = false; }
+    if (!confirmed) return;
+    lifeBusy = true;
+    api('/api/connectors/export', { method: 'POST', body: { kind: kind, confirm: true } }).then(function (res) {
+      if (res && res.state) applySnapshot(res.state);
+      if (res && res.content) downloadLifeFile(res.filename, res.mime, res.content);
+      showToast(label + '已导出');
+    }).catch(function (err) {
+      showToast('导出失败：' + err.message);
+    }).finally(function () { lifeBusy = false; });
+  }
+
+  function handleLifeFormSubmit(e) {
+    var form = e.target;
+    if (!(form instanceof Element)) return;
+    if (form.id === 'lifeReminderForm') {
+      e.preventDefault();
+      var text = (($('#lifeReminderText') || {}).value || '').trim();
+      var dueVal = (($('#lifeReminderDue') || {}).value || '').trim();
+      var repeat = (($('#lifeReminderRepeat') || {}).value || 'none');
+      if (!text) { showToast('写点要提醒你的事吧'); return; }
+      var dueDate = new Date(dueVal);
+      if (!dueVal || isNaN(dueDate.getTime())) { showToast('请选择提醒时间'); return; }
+      lifePost('/api/companion', { action: 'addReminder', text: text, dueAt: dueDate.toISOString(), repeat: repeat }, '提醒已添加');
+      return;
+    }
+    if (form.id === 'lifeDateForm') {
+      e.preventDefault();
+      var title = (($('#lifeDateTitle') || {}).value || '').trim();
+      var dateVal = (($('#lifeDateValue') || {}).value || '').trim();
+      if (!title || !dateVal) { showToast('请填写重要日子和日期'); return; }
+      lifePost('/api/companion', { action: 'addDate', title: title, date: dateVal }, '重要日子已记下');
+      return;
+    }
+    if (form.id === 'lifeSpaceForm') {
+      e.preventDefault();
+      var type = (($('#lifeSpaceType') || {}).value || 'goal');
+      var textVal = (($('#lifeSpaceText') || {}).value || '').trim();
+      if (!textVal) { showToast('写点内容再添加吧'); return; }
+      if (type === 'mood' || type === 'memory') {
+        var existing = ((state && state.spaces && state.spaces.cards) || []).find(function (c) { return c && c.type === type; });
+        if (existing) {
+          lifePost('/api/spaces', type === 'mood' ? { action: 'moodAdd', id: existing.id, note: textVal.slice(0, 200) } : { action: 'memoryAdd', id: existing.id, text: textVal.slice(0, 200) }, '已记进卡片');
+        } else {
+          lifePost('/api/spaces', { action: 'add', type: type, entryText: textVal.slice(0, 200) }, '卡片已创建');
+        }
+      } else {
+        lifePost('/api/spaces', { action: 'add', type: type, title: textVal.slice(0, 30), note: textVal.length > 30 ? textVal.slice(0, 200) : '' }, '卡片已创建');
+      }
+      return;
+    }
+    if (form.id === 'lifeCalendarForm') {
+      e.preventDefault();
+      var calTitle = (($('#lifeCalTitle') || {}).value || '').trim();
+      var startVal = (($('#lifeCalStart') || {}).value || '').trim();
+      var calNote = (($('#lifeCalNote') || {}).value || '').trim();
+      var startDate = new Date(startVal);
+      if (!calTitle || !startVal || isNaN(startDate.getTime())) { showToast('请填写日程标题和开始时间'); return; }
+      lifePost('/api/connectors', { action: 'calendarAdd', title: calTitle, startAt: startDate.toISOString(), note: calNote }, '日程已添加');
+      return;
+    }
+    if (form.id === 'lifeNoteForm') {
+      e.preventDefault();
+      var noteTitle = (($('#lifeNoteTitle') || {}).value || '').trim();
+      var noteContent = (($('#lifeNoteContent') || {}).value || '').trim();
+      var noteTags = splitLifeList((($('#lifeNoteTags') || {}).value || ''));
+      if (!noteTitle || !noteContent) { showToast('请填写备忘录标题和内容'); return; }
+      lifePost('/api/connectors', { action: 'noteAdd', title: noteTitle, content: noteContent, tags: noteTags }, '备忘录已保存');
+      return;
+    }
   }
 
   function checkUpdate(manual) {
@@ -3428,6 +3982,18 @@
       var target = e.target;
       if (!(target instanceof Element)) return;
 
+      var trustBtn = target.closest('[data-trust-id]');
+      if (trustBtn) {
+        e.preventDefault();
+        handleTrustDecision(trustBtn.getAttribute('data-trust-id'), trustBtn.getAttribute('data-trust-decision') || 'deny');
+        return;
+      }
+      var petBubble = target.closest('.msg.ai .bubble');
+      if (petBubble && !petBubble.closest('.typing-row')) {
+        speakPetText(petBubble.textContent || '');
+        return;
+      }
+
       // 登录 / 注册切换
       var authTab = target.closest('.auth-tab');
       if (authTab) {
@@ -3525,6 +4091,52 @@
         finishOnboarding();
         return;
       }
+
+      // ===== 我的空间：提醒 / 卡片 / 日程 / 授权 =====
+      var checkNowBtn = target.closest('[data-companion-check-now]');
+      if (checkNowBtn) { runProactiveCheck(); showToast('正在检查有没有想对你说的话…'); return; }
+      var prefBtn = target.closest('[data-companion-pref]');
+      if (prefBtn) {
+        if (!state || !state.companion) return;
+        var prefKey = prefBtn.getAttribute('data-companion-pref');
+        var prefPatch = {};
+        prefPatch[prefKey] = !(state.companion.preferences && state.companion.preferences[prefKey] !== false);
+        lifePost('/api/companion', { action: 'updatePreferences', preferences: prefPatch }, '已更新主动陪伴开关');
+        return;
+      }
+      var reminderComplete = target.closest('[data-reminder-complete]');
+      if (reminderComplete) { lifePost('/api/companion', { action: 'completeReminder', id: reminderComplete.getAttribute('data-reminder-complete') }, '提醒已完成'); return; }
+      var reminderDelete = target.closest('[data-reminder-delete]');
+      if (reminderDelete) { lifePost('/api/companion', { action: 'deleteReminder', id: reminderDelete.getAttribute('data-reminder-delete') }, '提醒已删除'); return; }
+      var dateDelete = target.closest('[data-date-delete]');
+      if (dateDelete) { lifePost('/api/companion', { action: 'deleteDate', id: dateDelete.getAttribute('data-date-delete') }, '重要日子已删除'); return; }
+      var spaceDelete = target.closest('[data-space-delete]');
+      if (spaceDelete) { lifePost('/api/spaces', { action: 'delete', id: spaceDelete.getAttribute('data-space-delete') }, '卡片已删除'); return; }
+      var spaceCheckin = target.closest('[data-space-checkin]');
+      if (spaceCheckin) { lifePost('/api/spaces', { action: 'checkin', id: spaceCheckin.getAttribute('data-space-checkin') }, '打卡记录已更新'); return; }
+      var spaceProgress = target.closest('[data-space-progress]');
+      if (spaceProgress) {
+        var card = state && state.spaces ? state.spaces.cards.find(function (c) { return c.id === spaceProgress.getAttribute('data-space-progress'); }) : null;
+        var nextVal = Math.min(100, (Number(card && card.progress) || 0) + (Number(spaceProgress.getAttribute('data-delta')) || 10));
+        lifePost('/api/spaces', { action: 'update', id: spaceProgress.getAttribute('data-space-progress'), progress: nextVal }, '目标进度已更新');
+        return;
+      }
+      var spaceDone = target.closest('[data-space-done]');
+      if (spaceDone) { lifePost('/api/spaces', { action: 'update', id: spaceDone.getAttribute('data-space-done'), status: 'done', progress: 100 }, '目标完成啦'); return; }
+      var spacePin = target.closest('[data-space-pin]');
+      if (spacePin) { lifePost('/api/spaces', { action: 'update', id: spacePin.getAttribute('data-space-pin'), pinned: spacePin.getAttribute('data-space-pin-next') === '1' }, '已更新置顶'); return; }
+      var calDelete = target.closest('[data-calendar-delete]');
+      if (calDelete) { lifePost('/api/connectors', { action: 'calendarDelete', id: calDelete.getAttribute('data-calendar-delete') }, '日程已删除'); return; }
+      var notePin = target.closest('[data-note-pin]');
+      if (notePin) { lifePost('/api/connectors', { action: 'noteUpdate', id: notePin.getAttribute('data-note-pin'), pinned: notePin.getAttribute('data-note-pin-next') === '1' }, '已更新置顶'); return; }
+      var noteDelete = target.closest('[data-note-delete]');
+      if (noteDelete) { lifePost('/api/connectors', { action: 'noteDelete', id: noteDelete.getAttribute('data-note-delete') }, '备忘录已删除'); return; }
+      var exportBtn = target.closest('[data-export-kind]');
+      if (exportBtn) { triggerLifeExport(exportBtn.getAttribute('data-export-kind')); return; }
+      var revokeGrantBtn = target.closest('[data-revoke-grant]');
+      if (revokeGrantBtn) { revokeTrustGrant(revokeGrantBtn.getAttribute('data-revoke-grant')); return; }
+      var revokeAllBtn = target.closest('[data-revoke-all]');
+      if (revokeAllBtn) { revokeAllTrustGrants(); return; }
 
       var goEl = target.closest('[data-go]');
       if (goEl) {
@@ -3644,6 +4256,12 @@
     if (settingsLogoutBtn) settingsLogoutBtn.addEventListener('click', logout);
     var savePetBtn = $('#savePetBtn');
     if (savePetBtn) savePetBtn.addEventListener('click', savePetProfile);
+    var savePersonaBtn = $('#savePersonaBtn');
+    if (savePersonaBtn) savePersonaBtn.addEventListener('click', savePersonaSettings);
+    var ttsToggleBtn = $('#ttsToggle');
+    if (ttsToggleBtn) ttsToggleBtn.addEventListener('click', toggleTts);
+    var lifeContentEl = $('#lifeContent');
+    if (lifeContentEl) lifeContentEl.addEventListener('submit', handleLifeFormSubmit);
     var checkUpdateBtn = $('#checkUpdateBtn');
     if (checkUpdateBtn) checkUpdateBtn.addEventListener('click', function () { checkUpdate(true); });
     var installUpdateBtn = $('#installUpdateBtn');
@@ -3962,6 +4580,7 @@
       if (document.visibilityState === 'visible' && currentUser && state && state.onboarded) {
         pollKnockNotifications();
         refreshKnockPermissionState();
+        runProactiveCheck();
       }
     });
 
@@ -3986,6 +4605,7 @@
       }
     } catch (e) {}
     bindEvents();
+    setupVoiceInput();
     setConn(false, '连接中…');
     loadHealth();
     if ('serviceWorker' in navigator) {
