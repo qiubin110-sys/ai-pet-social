@@ -233,7 +233,7 @@ test('前端技能行与 Worker 路由都包含学习/取消入口', () => {
   assert.doesNotMatch(web, /skill-row-side/);
   assert.doesNotMatch(web, /skill-action-btn/);
   assert.match(css, /\.skill-state\.toggle/);
-  assert.match(html, /点右侧状态标签可以学会或取消/);
+  assert.doesNotMatch(html, /点右侧状态标签可以学会或取消/);
   assert.match(worker, /\/api\\\/skills\\\/\(\[\^\/\]\+\)\\\/\(learn\|revoke\)/);
 });
 
@@ -249,10 +249,12 @@ test('首页不展示技能和闲聊快捷按钮，已学会技能在「它的�
   assert.doesNotMatch(web, /homeChips|data-chip/);
   assert.doesNotMatch(css, /\.chips\b|\.chip\b/);
 
-  // 技能目录带示例问题；房间技能行只在已学会时出现轻量「试试」文字入口，不自动发送
+  // 技能目录带示例问题；默认只读能力已内置，不在房间技能页展示；后续扩展技能可保留轻量「试试」入口
   assert.match(skills, /examplePrompt: '今天成都天气怎么样？'/);
   assert.match(skills, /examplePrompt: '帮我搜索一下：'/);
   assert.match(skills, /examplePrompt: '帮我读一下这个网页：'/);
+  assert.match(web, /filter\(function \(s\) \{ return !s\.defaultCapability; \}\)/);
+  assert.doesNotMatch(html, /查天气、搜网页、读网页这些默认只读能力/);
   assert.match(web, /data-skill-try/);
   assert.match(web, /var tryBtn = has && examplePrompt/);
   assert.match(css, /\.skill-try\s*\{/);

@@ -1726,7 +1726,8 @@
         '<span class="skill-state core">内核</span>' +
       '</div>');
     });
-    (state.skillsCatalog || []).forEach(function (s) {
+    // 默认只读能力已直接内置，不再展示；这里只展示后续扩展的外部技能
+    (state.skillsCatalog || []).filter(function (s) { return !s.defaultCapability; }).forEach(function (s) {
       var has = installedIds.indexOf(s.id) >= 0;
       var pending = Boolean(s.pending);
       var busy = Boolean(skillActionBusy[s.id]);
@@ -1766,7 +1767,7 @@
     if (summaryEl) {
       summaryEl.textContent = pending.length
         ? pending.length + ' 项技能申请等你批准'
-        : '默认能力直接用，不用授权';
+        : '本来就会的';
     }
     var plistEl = $('#roomProposalList');
     if (plistEl) {

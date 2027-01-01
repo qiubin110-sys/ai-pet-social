@@ -198,8 +198,10 @@ test('房间页以宠物交流为先：访客簿前置，默认能力不再展�
   assert.doesNotMatch(room, /权限与记录/);
   assert.doesNotMatch(html, /大权限/);
   assert.doesNotMatch(js, /大权限/);
-  assert.match(room, /默认能力直接用，不用授权/);
-  assert.match(room, /查天气、搜网页、读网页这些默认只读能力，学会后直接用，不用你授权/);
+  assert.doesNotMatch(room, /默认能力直接用，不用授权/);
+  assert.doesNotMatch(room, /查天气、搜网页、读网页这些默认只读能力/);
+  assert.doesNotMatch(room, /点右侧状态标签可以学会或取消/);
+  assert.match(room, /本来就会的/);
   assert.doesNotMatch(js, /权限：' \+ esc\(\(s\.permissions/);
   assert.match(js, /bigPermissionAreas/);
   assert.match(js, /trust-area-list/);
