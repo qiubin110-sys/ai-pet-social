@@ -67,7 +67,7 @@ test('启动回归：首屏 booting 隐藏占位页，state 渲染完成前不�
   assert.ok(finishBody.indexOf('applySnapshot(res.state);') < finishBody.indexOf('showSessionAfterRender();'));
 
   // 启动壳缓存升级到 v12（直播台布局调整）
-  assert.ok(swJs.includes("const CACHE_NAME = 'lianchong-v12';"));
+  assert.ok(swJs.includes("const CACHE_NAME = 'lianchong-v13';"));
   assert.ok(!swJs.includes("const CACHE_NAME = 'ai-pet-social-v4';"));
 });
 

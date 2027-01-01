@@ -749,6 +749,20 @@
         </div>
       </div>
 
+      <!-- 退出登录二次确认 -->
+      <div class="sheet-mask" id="logoutConfirmMask" aria-hidden="true">
+        <div class="sheet logout-confirm-sheet" role="dialog" aria-modal="true" aria-labelledby="logoutConfirmTitle" aria-describedby="logoutConfirmDesc">
+          <div class="sheet-handle"></div>
+          <div class="logout-confirm-icon" aria-hidden="true">↪</div>
+          <b class="logout-confirm-title" id="logoutConfirmTitle">要退出登录吗？</b>
+          <p class="logout-confirm-desc" id="logoutConfirmDesc">退出后需要重新输入账号和密码才能回来。</p>
+          <div class="logout-confirm-actions">
+            <button type="button" class="primary-btn logout-cancel-btn" id="logoutCancelBtn">取消</button>
+            <button type="button" class="logout-confirm-btn" id="logoutConfirmBtn">确认退出</button>
+          </div>
+        </div>
+      </div>
+
       <div class="toast" id="toast" role="status"></div>
     </div>
   </div>

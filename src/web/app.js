@@ -28,6 +28,7 @@
   var roomTab = 'mine';
   var settingsReturnView = 'home';
   var drawerOpen = false;
+  var logoutBusy = false;
   var dailyTriggered = false;
   var dailyBusy = false;
   var expandedVisitId = null;
@@ -473,6 +474,11 @@
       ownerMemoryMask.classList.remove('open');
       ownerMemoryMask.setAttribute('aria-hidden', 'true');
     }
+    var logoutConfirmMask = $('#logoutConfirmMask');
+    if (logoutConfirmMask) {
+      logoutConfirmMask.classList.remove('open');
+      logoutConfirmMask.setAttribute('aria-hidden', 'true');
+    }
     ownerMemoryEditingId = '';
     ownerMemoryProfileEditing = false;
     ownerMemoryBusy = false;
@@ -614,9 +620,35 @@
       });
   }
 
+  function openLogoutConfirm() {
+    if (logoutBusy) return;
+    var mask = $('#logoutConfirmMask');
+    if (!mask) return;
+    mask.classList.add('open');
+    mask.setAttribute('aria-hidden', 'false');
+    var cancelBtn = $('#logoutCancelBtn');
+    if (cancelBtn) {
+      try { cancelBtn.focus({ preventScroll: true }); } catch (e) {}
+    }
+  }
+
+  function closeLogoutConfirm() {
+    var mask = $('#logoutConfirmMask');
+    if (!mask) return;
+    mask.classList.remove('open');
+    mask.setAttribute('aria-hidden', 'true');
+  }
+
   function logout() {
+    if (logoutBusy) return;
+    logoutBusy = true;
+    closeLogoutConfirm();
+    var confirmBtn = $('#logoutConfirmBtn');
+    if (confirmBtn) confirmBtn.disabled = true;
     stopKnockPolling(true);
     api('/api/auth/logout', { method: 'POST', body: {} }).catch(function () {}).finally(function () {
+      logoutBusy = false;
+      if (confirmBtn) confirmBtn.disabled = false;
       currentUser = null;
       pendingInviteCode = '';
       clearInviteFromUrl();
@@ -4961,7 +4993,17 @@
     }
 
     var settingsLogoutBtn = $('#settingsLogoutBtn');
-    if (settingsLogoutBtn) settingsLogoutBtn.addEventListener('click', logout);
+    if (settingsLogoutBtn) settingsLogoutBtn.addEventListener('click', openLogoutConfirm);
+    var logoutCancelBtn = $('#logoutCancelBtn');
+    if (logoutCancelBtn) logoutCancelBtn.addEventListener('click', closeLogoutConfirm);
+    var logoutConfirmBtn = $('#logoutConfirmBtn');
+    if (logoutConfirmBtn) logoutConfirmBtn.addEventListener('click', logout);
+    var logoutConfirmMask = $('#logoutConfirmMask');
+    if (logoutConfirmMask) {
+      logoutConfirmMask.addEventListener('click', function (e) {
+        if (e.target === logoutConfirmMask) closeLogoutConfirm();
+      });
+    }
     var savePetBtn = $('#savePetBtn');
     if (savePetBtn) savePetBtn.addEventListener('click', savePetProfile);
     var savePersonaBtn = $('#savePersonaBtn');
