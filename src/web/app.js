@@ -984,6 +984,9 @@
         if (m.role === 'owner') {
           return '<div class="msg me"><div class="bubble">' + esc(m.text) + '</div></div>';
         }
+        if (m.role === 'system') {
+          return '<div class="msg system" role="status"><div class="system-box">' + esc(m.text) + '</div></div>';
+        }
         return '<div class="msg ai"><span class="avatar mini">' + esc(o.avatar) + '</span>' +
           '<div class="bubble">' + esc(m.text) + '</div></div>';
       }).join('');

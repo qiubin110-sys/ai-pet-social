@@ -144,9 +144,13 @@ const VAGUE_FEEDBACK_RE = /^(?:那|嗯|呃|哎|好的?|行|然后|所以|对了|
 
 const COMPLAINT_RE = /(?:吐槽|太坑|坑人|烦死|气死|受不了)/;
 
-export const FEEDBACK_SAVED_TAIL = '我记下来了，会反馈给开发者';
+// 旧版会把回执拼在宠物回复末尾；保留字符串用于识别历史消息里是否已记录过反馈。
+export const LEGACY_FEEDBACK_SAVED_TAIL = '我记下来了，会反馈给开发者';
+export const FEEDBACK_SAVED_RECEIPT = '已提交反馈，可在 设置-意见反馈 中查看';
 export const FEEDBACK_ASK_DETAIL_REPLY = '遇到什么问题或想提什么建议？直接告诉我就行，我会记下来反馈给开发者。';
-export const FEEDBACK_ALREADY_SAVED_REPLY = '好，这条已经记下来了，会反馈给开发者。';
+export const FEEDBACK_ALREADY_SAVED_REPLY = '好，刚才那条已经提交反馈了，可在 设置-意见反馈 中查看。';
+export const FEEDBACK_DELIVERED_REPLY = '会的，刚才那条已经提交反馈了，可在 设置-意见反馈 中查看。';
+export const FEEDBACK_NOT_SAVED_REPLY = '刚才那条还没有提交成反馈。你可以直接告诉我想反馈的问题，或到 设置-意见反馈 里手动提交。';
 
 export function looksLikeVagueFeedbackRequest(text) {
   const t = normalizeForMatch(text);
@@ -159,6 +163,22 @@ export function isFeedbackSubmitFollowUp(text) {
   const t = normalizeForMatch(text);
   if (!t || t.length > 24) return false;
   return /^(?:可以了|好了|行|嗯|好|现在|那)?(?:你)?(?:帮我|把我|把它|把这条)?(?:提交|反馈|转交|转发|发给|送给|捎给|交给|转给|报给)(?:给|到)?开发者(?:吧|一下|呀|啊|哦|啦)?$/.test(t);
+}
+
+/**
+ * 用户追问「刚才的反馈真的会交给开发者吗 / 提交了吗」：
+ * 这类话不是新的反馈，也不能交给没有上下文的语义分类器；按最近是否真的保存过反馈来回答。
+ */
+export function isFeedbackDeliveryQuestion(text, { recentFeedbackSaved = false } = {}) {
+  const t = normalizeForMatch(text);
+  if (!t || t.length > 60) return false;
+  const mentionsDelivery = /(?:反馈|提交|转交|转达|告诉|上报|报告)/.test(t);
+  const mentionsDeveloper = /(?:开发者|开发团队|官方|后台)/.test(t);
+  const asks = /(?:吗|么|嘛|没|没有|呢|会不会|有没有|是不是|是否|真的|到底|能不能|可以吗|会吗)/.test(t);
+  if (mentionsDelivery && mentionsDeveloper && asks) return true;
+  // 刚保存过反馈后，主人只追问“提交了吗 / 反馈了吗”也知道指的是刚才那条
+  if (recentFeedbackSaved && t.length <= 16 && /(?:提交|反馈)/.test(t) && asks) return true;
+  return false;
 }
 
 /**
@@ -180,10 +200,7 @@ export function feedbackIntentFromClassifier(raw, text) {
   }
   if (!parsed || typeof parsed !== 'object') return null;
   const kind = String(parsed.kind || parsed.verdict || '').trim().toLowerCase();
-  if (kind === 'none' || !kind) return null;
-  if (kind === 'ask_detail') {
-    return { kind: 'ask_detail', type: null, content: clean, summary: feedbackSummary(clean, 48) };
-  }
+  if (kind === 'none' || kind === 'ask_detail' || !kind) return null;
   let type = null;
   if (kind === 'bug') type = 'bug';
   else if (kind === 'suggestion') type = 'suggestion';

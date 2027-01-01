@@ -10,10 +10,14 @@ import {
   FEEDBACK_ALREADY_SAVED_REPLY,
   FEEDBACK_ASK_DETAIL_REPLY,
   FEEDBACK_DAILY_LIMIT,
-  FEEDBACK_SAVED_TAIL,
+  FEEDBACK_DELIVERED_REPLY,
+  FEEDBACK_NOT_SAVED_REPLY,
+  FEEDBACK_SAVED_RECEIPT,
+  LEGACY_FEEDBACK_SAVED_TAIL,
   buildFeedbackRecord,
   detectFeedbackIntent,
   feedbackIntentFromClassifier,
+  isFeedbackDeliveryQuestion,
   isFeedbackSubmitFollowUp,
   publicFeedback,
   validateFeedbackContent,
@@ -196,8 +200,16 @@ test('聊天反馈意图：明确说 App 问题/建议才触发，普通生活�
   assert.equal(drafts.length, 1, '明确 App 问题自动记录当前句');
   assert.equal(drafts[0].content, 'App 闪退了');
   assert.equal(drafts[0].type, 'bug');
-  assert.equal(issue.reply, `嗯，我在听。\n\n${FEEDBACK_SAVED_TAIL}`);
-  assert.match(issue.reply, /我记下来了.*反馈给开发者/);
+  assert.equal(issue.reply, '嗯，我在听。', '宠物回复保持纯聊天，不再把回执拼进气泡');
+  assert.equal(issue.feedbackSaved, true);
+  assert.equal(issue.feedbackReceipt.role, 'system');
+  assert.equal(issue.feedbackReceipt.kind, 'feedback_receipt');
+  assert.equal(issue.feedbackReceipt.text, FEEDBACK_SAVED_RECEIPT);
+  const issueLog = app.snapshot().chatLog.slice(-2);
+  assert.equal(issueLog[0].role, 'pet');
+  assert.equal(issueLog[0].text, '嗯，我在听。');
+  assert.equal(issueLog[1].role, 'system');
+  assert.equal(issueLog[1].text, FEEDBACK_SAVED_RECEIPT, '反馈保存成功后在聊天记录里单独追加系统回复框');
   assert.equal(Object.prototype.hasOwnProperty.call(issue, 'feedbackPrompt'), false, '不再返回待确认草稿');
 
   const ask = await app.chat('我发现一个bug', { onFeedback: async (d) => { drafts.push(d); return { ok: true }; } });
@@ -210,7 +222,9 @@ test('聊天反馈意图：明确说 App 问题/建议才触发，普通生活�
   try {
     const failed = await app.chat('设置页的按钮点不了', { onFeedback: async () => { throw new Error('disk full'); } });
     assert.equal(failed.reply, '嗯，我在听。', '写入异常不阻断聊天，也不追加已反馈文案');
-    assert.ok(!failed.reply.includes(FEEDBACK_SAVED_TAIL));
+    assert.equal(failed.feedbackSaved, undefined);
+    assert.equal(failed.feedbackReceipt, undefined);
+    assert.ok(!failed.reply.includes(FEEDBACK_SAVED_RECEIPT));
     assert.equal(Object.prototype.hasOwnProperty.call(failed, 'feedbackPrompt'), false);
   } finally {
     console.error = originalError;
@@ -350,9 +364,17 @@ test('聊天自动记录反馈：明确问题写入并回复已记下，普通�
     });
     assert.equal(chat.res.status, 200, JSON.stringify(chat.data));
     assert.equal(Object.prototype.hasOwnProperty.call(chat.data, 'feedbackPrompt'), false, '返回体不再包含待确认草稿');
-    assert.match(chat.data.reply, /我记下来了/);
-    assert.match(chat.data.reply, /反馈给开发者/);
+    assert.equal(chat.data.reply, '好的呀', '宠物回复保持纯聊天，不再拼接回执');
+    assert.equal(chat.data.feedbackSaved, true);
+    assert.equal(chat.data.feedbackReceipt.role, 'system');
+    assert.equal(chat.data.feedbackReceipt.kind, 'feedback_receipt');
+    assert.equal(chat.data.feedbackReceipt.text, FEEDBACK_SAVED_RECEIPT);
     assert.ok(!/要不要|可以吗/.test(chat.data.reply), '自动记录后不再反问要不要');
+    const stateAfterChat = await api(srv.base, '/api/state', { cookie: user.cookie });
+    const receiptInState = (stateAfterChat.data.chatLog || []).slice(-2);
+    assert.equal(receiptInState[0].role, 'pet');
+    assert.equal(receiptInState[1].role, 'system');
+    assert.equal(receiptInState[1].text, FEEDBACK_SAVED_RECEIPT, '系统回复框随聊天记录返回，刷新后仍显示');
     const afterChat = await api(srv.base, '/api/feedback', { cookie: user.cookie });
     assert.equal(afterChat.data.feedback.length, 1, '明确 App 问题自动写入 feedback');
     const saved = afterChat.data.feedback[0];
@@ -401,8 +423,9 @@ test('聊天自动记录反馈：明确问题写入并回复已记下，普通�
       body: { text: '我发现一个bug，设置页按钮点不了' },
     });
     assert.equal(followUp.res.status, 200);
-    assert.match(followUp.data.reply, /我记下来了/);
-    assert.match(followUp.data.reply, /反馈给开发者/);
+    assert.equal(followUp.data.reply, '好的呀', '反馈句的宠物回复同样不拼接回执');
+    assert.equal(followUp.data.feedbackSaved, true);
+    assert.equal(followUp.data.feedbackReceipt.text, FEEDBACK_SAVED_RECEIPT);
     const afterFollowUp = await api(srv.base, '/api/feedback', { cookie: user.cookie });
     assert.equal(afterFollowUp.data.feedback.length, 2, '下一句具体描述才自动写入');
     const second = afterFollowUp.data.feedback.find((x) => x.id !== saved.id);
@@ -427,6 +450,7 @@ test('聊天反馈语义兜底：规则未命中也自动记录；分类失败�
   assert.equal(normalized.type, 'bug');
   assert.equal(normalized.content, '我点来点去都没成功');
   assert.equal(feedbackIntentFromClassifier('{"kind":"none"}', '今天心情很好'), null);
+  assert.equal(feedbackIntentFromClassifier('{"kind":"ask_detail"}', '不是，你真的会给开发者反馈吗？'), null, '分类器不再接管 ask_detail');
   assert.equal(feedbackIntentFromClassifier('不是 JSON', '随便一句'), null);
 
   const ownerMsgs = buildOwnerChatMessages({
@@ -440,12 +464,38 @@ test('聊天反馈语义兜底：规则未命中也自动记录；分类失败�
   assert.match(ownerMsgs[0].content, /不要向主人解释你不能提交/);
   const clsMsgs = buildFeedbackClassifierMessages('AI宠物的本事不能学习，也不能取消。');
   assert.match(clsMsgs[0].content, /反馈分类器/);
+  assert.match(clsMsgs[0].content, /"bug\|suggestion\|other\|none"/, '分类器输出枚举不再包含 ask_detail');
+  assert.ok(!clsMsgs[0].content.includes('ask_detail'), '分类器提示词不再出现 ask_detail');
   assert.match(clsMsgs[1].content, /<user_message>/);
+
+  const historyMsgs = buildOwnerChatMessages({
+    agent: { name: '团子', persona: { tagline: '温柔', traits: ['好奇'], interests: ['云朵'], style: '简短' } },
+    text: '哎，你卡住了吗？',
+    history: [
+      { role: 'owner', text: 'App 闪退了' },
+      { role: 'pet', text: '嗯嗯，我在听。' },
+      { role: 'system', kind: 'feedback_receipt', text: FEEDBACK_SAVED_RECEIPT },
+    ],
+    memories: [],
+  });
+  assert.equal(historyMsgs.length, 5, '系统回复框不进入主人对话模型历史（仅保留系统提示、两条对话与专项提醒、当前输入）');
+  assert.equal(historyMsgs[1].content, 'App 闪退了');
+  assert.equal(historyMsgs[2].role, 'assistant');
+  assert.equal(historyMsgs[2].content, '嗯嗯，我在听。');
+  assert.equal(historyMsgs[4].role, 'user');
+  assert.equal(historyMsgs[4].content, '哎，你卡住了吗？');
+  assert.ok(!historyMsgs.some((m) => String(m.content).includes(FEEDBACK_SAVED_RECEIPT)));
 
   assert.equal(detectFeedbackIntent('我点来点去都没成功'), null, '该句不在本地规则词表里，用于验证模型兜底');
   assert.equal(isFeedbackSubmitFollowUp('可以了，你提交给开发者吧。'), true);
   assert.equal(isFeedbackSubmitFollowUp('帮我提交给开发者吧'), true);
   assert.equal(isFeedbackSubmitFollowUp('开发者什么时候修这个bug'), false);
+  assert.equal(isFeedbackDeliveryQuestion('不是，你真的会给开发者反馈吗？'), true);
+  assert.equal(isFeedbackDeliveryQuestion('我是说刚才我说到这个录音的问题，你真的会给开发者反馈吗？'), true);
+  assert.equal(isFeedbackDeliveryQuestion('提交了吗？'), false, '没有上下文时不能把普通“提交了吗”当作反馈追问');
+  assert.equal(isFeedbackDeliveryQuestion('提交了吗？', { recentFeedbackSaved: true }), true, '刚保存反馈后追问“提交了吗”按反馈进度处理');
+  assert.equal(isFeedbackDeliveryQuestion('哎，你卡住了吗？'), false);
+  assert.equal(isFeedbackDeliveryQuestion('可以了，你提交给开发者吧。'), false);
 
   const provider = {
     name: 'spy-classifier',
@@ -467,7 +517,10 @@ test('聊天反馈语义兜底：规则未命中也自动记录；分类失败�
       body: { text: '我点来点去都没成功', page: 'home', appVersion: '1.3.0', platform: 'android' },
     });
     assert.equal(miss.res.status, 200, JSON.stringify(miss.data));
-    assert.equal(miss.data.reply, `嗯嗯，我在听。\n\n${FEEDBACK_SAVED_TAIL}`, '模型补判为反馈后自动记录并追加已记下文案');
+    assert.equal(miss.data.reply, '嗯嗯，我在听。', '模型补判为反馈后宠物回复不拼接回执');
+    assert.equal(miss.data.feedbackSaved, true);
+    assert.equal(miss.data.feedbackReceipt.role, 'system');
+    assert.equal(miss.data.feedbackReceipt.text, FEEDBACK_SAVED_RECEIPT);
     const afterMiss = await api(srv.base, '/api/feedback', { cookie: user.cookie });
     assert.equal(afterMiss.data.feedback.length, 1, '本地规则漏掉的句子由模型兜底写入');
     assert.equal(afterMiss.data.feedback[0].content, '我点来点去都没成功', '保存用户原话而不是模型生成内容');
@@ -504,6 +557,101 @@ test('聊天反馈语义兜底：规则未命中也自动记录；分类失败�
   }
 });
 
+test('反馈追问回归：真实对话回放不重复模板、不误存反馈、不出现双回执或否认回执', async () => {
+  const m1 = '没啥，就是说我觉得语音录完之后咋就直接发出去了呢？不是应该先转换成文字，让我确认一下吗？然后我再点发送。';
+  const m2 = '不是，你真的会给开发者反馈吗？';
+  const m3 = '我是说刚才我说到这个录音的问题，你真的会给开发者反馈吗？';
+  const m4 = '哎，你卡住了吗？';
+  const m5 = '不是不是，啥情况？';
+  const replyByText = new Map([
+    [m1, '听起来语音直接发出去让你不太放心，是希望先确认一下再发送对吧。'],
+    [m4, '我在呢，没有卡住。'],
+    [m5, '刚才回复有点乱，可能是对反馈的回应不太对，我们继续聊录音的事。'],
+  ]);
+  const chatCalls = [];
+  const classifyCalls = [];
+  const provider = {
+    name: 'spy-regression',
+    label: '测试模型',
+    async chatOwner({ text }) {
+      chatCalls.push(text);
+      return replyByText.get(text) || '嗯嗯，我在听。';
+    },
+    async classifyFeedback({ text }) {
+      classifyCalls.push(text);
+      if (text.includes('语音录完')) return feedbackIntentFromClassifier('{"kind":"suggestion"}', text);
+      // 模拟旧分类器误判：即使返回 ask_detail，也不能再劫持宠物回复或触发固定模板
+      if (text.includes('开发者') || text.includes('卡住')) return feedbackIntentFromClassifier('{"kind":"ask_detail"}', text);
+      return null;
+    },
+  };
+  const srv = await startTestServer({ provider });
+  try {
+    const user = await registerOnboard(srv.base, 'fb_regression_1');
+    const send = (text) => api(srv.base, '/api/chat', { method: 'POST', cookie: user.cookie, body: { text } });
+
+    const r1 = await send(m1);
+    assert.equal(r1.res.status, 200, JSON.stringify(r1.data));
+    assert.equal(r1.data.reply, replyByText.get(m1), '首句交给聊天模型正常回应，不被反馈模板替换');
+    assert.equal(r1.data.feedbackSaved, true);
+    assert.equal(r1.data.feedbackReceipt.text, FEEDBACK_SAVED_RECEIPT);
+    assert.ok(!r1.data.reply.includes('反馈给开发者') && !r1.data.reply.includes('小本本'), '宠物正文不自己提反馈回执');
+    assert.equal(chatCalls.length, 1);
+    assert.equal(classifyCalls.length, 1);
+
+    const afterFirst = await api(srv.base, '/api/feedback', { cookie: user.cookie });
+    assert.equal(afterFirst.data.feedback.length, 1);
+    assert.equal(afterFirst.data.feedback[0].content, m1);
+    assert.equal(afterFirst.data.feedback[0].type, 'suggestion');
+
+    const r2 = await send(m2);
+    assert.equal(r2.data.reply, FEEDBACK_DELIVERED_REPLY, '追问是否真的反馈时按已保存状态确定性回答');
+    assert.equal(Object.prototype.hasOwnProperty.call(r2.data, 'feedbackReceipt'), false);
+    const r3 = await send(m3);
+    assert.equal(r3.data.reply, FEEDBACK_DELIVERED_REPLY);
+    assert.equal(classifyCalls.length, 1, '追问反馈进度不再交给无语境语义分类器');
+    assert.equal(chatCalls.length, 1);
+
+    const r4 = await send(m4);
+    assert.notEqual(r4.data.reply, r3.data.reply, '“你卡住了吗”不再返回第 3 次重复固定模板');
+    assert.equal(r4.data.reply, replyByText.get(m4), '正常交给聊天模型回应');
+    assert.equal(Object.prototype.hasOwnProperty.call(r4.data, 'feedbackReceipt'), false);
+    const r5 = await send(m5);
+    assert.equal(r5.data.reply, replyByText.get(m5));
+    assert.ok(!/没办法.*反馈|不能.*反馈|不能.*提交/.test(r5.data.reply), '模型回复不得否认此前已提交的反馈');
+
+    const finalList = await api(srv.base, '/api/feedback', { cookie: user.cookie });
+    assert.equal(finalList.data.feedback.length, 1, '后续追问、卡住、啥情况都不新增反馈');
+    const finalState = await api(srv.base, '/api/state', { cookie: user.cookie });
+    const receipts = (finalState.data.chatLog || []).filter((m) => m.role === 'system' && m.kind === 'feedback_receipt');
+    assert.equal(receipts.length, 1, '整段对话只出现 1 次系统回复框');
+    assert.equal(receipts[0].text, FEEDBACK_SAVED_RECEIPT);
+
+    const fresh = await registerOnboard(srv.base, 'fb_regression_2');
+    const noSave = await api(srv.base, '/api/chat', {
+      method: 'POST',
+      cookie: fresh.cookie,
+      body: { text: '你真的会给开发者反馈吗？' },
+    });
+    assert.equal(noSave.data.reply, FEEDBACK_NOT_SAVED_REPLY, '没有保存记录时不得说已提交');
+    assert.equal(Object.prototype.hasOwnProperty.call(noSave.data, 'feedbackReceipt'), false);
+  } finally {
+    await srv.close();
+  }
+
+  // 旧历史里曾把回执拼在宠物气泡末尾的账号，追问时也识别为已保存
+  const legacy = createApp({ persist: false, turnDelayMs: 0, provider });
+  legacy.completeOnboarding({ petName: '团子', avatar: '🐱', personality: 'curious', theme: 'study', roomName: '团子的书房' });
+  legacy.pet.chatLog.push({
+    id: 'msg_legacy_tail',
+    role: 'pet',
+    text: `嗯，我在听。\n\n${LEGACY_FEEDBACK_SAVED_TAIL}`,
+    ts: new Date().toISOString(),
+  });
+  const legacyAsk = await legacy.chat('不是，你真的会给开发者反馈吗？');
+  assert.equal(legacyAsk.reply, FEEDBACK_DELIVERED_REPLY, '旧版已保存回执也要被识别，不能改口说没提交');
+});
+
 test('聊天自动记录反馈：每日上限后不再写入且不阻断聊天、不说已反馈', async () => {
   const srv = await startTestServer();
   try {
@@ -523,7 +671,9 @@ test('聊天自动记录反馈：每日上限后不再写入且不阻断聊天�
     });
     assert.equal(chat.res.status, 200, '达到反馈上限不阻断聊天');
     assert.equal(chat.data.reply, '好的呀');
-    assert.ok(!chat.data.reply.includes(FEEDBACK_SAVED_TAIL), '未写入时不说已反馈');
+    assert.ok(!chat.data.feedbackSaved, '未写入时不说已反馈');
+    assert.ok(!chat.data.feedbackReceipt, '未写入时不追加系统回复框');
+    assert.ok(!chat.data.reply.includes(FEEDBACK_SAVED_RECEIPT), '未写入时不说已反馈');
     assert.equal(Object.prototype.hasOwnProperty.call(chat.data, 'feedbackPrompt'), false);
     const list = await api(srv.base, '/api/feedback', { cookie: user.cookie });
     assert.equal(list.data.feedback.length, FEEDBACK_DAILY_LIMIT, '自动记录复用每日 10 条限制');
@@ -643,9 +793,11 @@ test('Worker / D1 / schema 接线：feedback 表、D1 方法、Node 与 Worker �
     assert.ok(!src.includes('feedbackPrompt'), '服务端不再返回待确认草稿');
   }
   const petSrc = fs.readFileSync(path.join(root, 'src/core/pet-service.js'), 'utf8');
-  assert.ok(petSrc.includes('FEEDBACK_SAVED_TAIL'));
+  assert.ok(petSrc.includes('FEEDBACK_SAVED_RECEIPT'));
   assert.ok(petSrc.includes('FEEDBACK_ASK_DETAIL_REPLY'));
+  assert.ok(petSrc.includes('LEGACY_FEEDBACK_SAVED_TAIL'));
   assert.ok(petSrc.includes('options.onFeedback'));
+  assert.ok(!petSrc.includes('_withFeedbackNotice'));
   assert.ok(!petSrc.includes('feedbackPrompt'));
 });
 
@@ -723,6 +875,9 @@ test('前端结构：聊天窗口无任何反馈确认条/按钮，输入区无�
     assert.ok(appJs.includes(label), `缺少反馈状态文案：${label}`);
   }
 
+  assert.ok(appJs.includes("if (m.role === 'system')"), '聊天记录中的 system 回执需单独渲染');
+  assert.ok(appJs.includes('class="msg system"') && appJs.includes('class="system-box"'));
+  assert.ok(css.includes('.msg.system') && css.includes('.msg.system .system-box'));
   // 样式：删除聊天确认条样式，保留设置页反馈弹层样式
   assert.ok(!css.includes('.feedback-confirm'));
   assert.ok(!css.includes('.feedback-attached'));

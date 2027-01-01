@@ -19,8 +19,12 @@ import {
   detectFeedbackIntent,
   FEEDBACK_ALREADY_SAVED_REPLY,
   FEEDBACK_ASK_DETAIL_REPLY,
-  FEEDBACK_SAVED_TAIL,
+  FEEDBACK_DELIVERED_REPLY,
+  FEEDBACK_NOT_SAVED_REPLY,
+  FEEDBACK_SAVED_RECEIPT,
+  isFeedbackDeliveryQuestion,
   isFeedbackSubmitFollowUp,
+  LEGACY_FEEDBACK_SAVED_TAIL,
 } from './feedback.js';
 
 function isOwnerProfileQuestion(text) {
@@ -61,8 +65,11 @@ export class PetService {
       semanticScores: options.semanticScores || null,
     });
     const recentFeedbackSaved = history
-      .slice(-8)
-      .some((m) => m && m.role === 'pet' && String(m.text || '').includes(FEEDBACK_SAVED_TAIL));
+      .slice(-10)
+      .some((m) => m && (
+        (m.role === 'system' && m.kind === 'feedback_receipt')
+        || (m.role === 'pet' && String(m.text || '').includes(LEGACY_FEEDBACK_SAVED_TAIL))
+      ));
 
     // 从主人的自我介绍/日常分享里沉淀「可分享的日常了解」，老账号会一次性从历史聊天补建
     // 先于当前消息入 personal，避免首次补建把本轮新消息也算进历史而拿不到 addedOwnerFacts
@@ -90,6 +97,9 @@ export class PetService {
     }
     if (!feedbackIntent && isFeedbackSubmitFollowUp(clean)) {
       return this._reply(agent, recentFeedbackSaved ? FEEDBACK_ALREADY_SAVED_REPLY : FEEDBACK_ASK_DETAIL_REPLY);
+    }
+    if (!feedbackIntent && isFeedbackDeliveryQuestion(clean, { recentFeedbackSaved })) {
+      return this._reply(agent, recentFeedbackSaved ? FEEDBACK_DELIVERED_REPLY : FEEDBACK_NOT_SAVED_REPLY);
     }
 
     let feedbackSaved = false;
@@ -182,21 +192,18 @@ export class PetService {
       : Promise.resolve(null);
     const [chatOutcome, modelIntent] = await Promise.all([chatPromise, classifyPromise, profilePromise]);
 
-    if (modelIntent && modelIntent.kind === 'ask_detail') {
-      return this._reply(agent, FEEDBACK_ASK_DETAIL_REPLY);
-    }
     if (modelIntent && modelIntent.kind === 'feedback') {
       feedbackSaved = await this._saveFeedback(modelIntent, options);
     }
     if (chatOutcome.ok) {
-      return this._reply(agent, this._withFeedbackNotice(chatOutcome.value, feedbackSaved));
+      return this._attachFeedbackReceipt(this._reply(agent, chatOutcome.value), feedbackSaved);
     }
 
     // 上游错误细节只进服务端日志，不返回给客户端
     const err = chatOutcome.err;
     console.error('chatOwner failed:', err && err.message ? err.message : err);
     const reply = '我刚刚有点走神，等会儿再陪你聊好不好？';
-    return this._reply(agent, this._withFeedbackNotice(reply, feedbackSaved), { error: true });
+    return this._attachFeedbackReceipt(this._reply(agent, reply, { error: true }), feedbackSaved);
   }
 
   async _executeSkill(agent, skill, text, options = {}) {
@@ -218,11 +225,23 @@ export class PetService {
     }
   }
 
-  _withFeedbackNotice(reply, saved) {
-    const base = String(reply ?? '').trim() || '嗯，我在听。';
-    if (!saved || base.includes(FEEDBACK_SAVED_TAIL)) return base;
-    const safeBase = clipChars(base, Math.max(40, LIMITS.AI_REPLY_MAX_CHARS - FEEDBACK_SAVED_TAIL.length - 2));
-    return `${safeBase}\n\n${FEEDBACK_SAVED_TAIL}`;
+  _attachFeedbackReceipt(result, saved) {
+    if (!saved) return result;
+    const receipt = this._pushSystem(FEEDBACK_SAVED_RECEIPT, { kind: 'feedback_receipt' });
+    return { ...result, feedbackSaved: true, feedbackReceipt: receipt };
+  }
+
+  _pushSystem(text, extra = {}) {
+    const item = {
+      id: newId('msg'),
+      role: 'system',
+      text,
+      ts: new Date().toISOString(),
+      ...extra,
+    };
+    this.chatLog.push(item);
+    if (this.chatLog.length > 200) this.chatLog.splice(0, this.chatLog.length - 200);
+    return item;
   }
 
   _push(agent, role, text) {

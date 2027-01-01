@@ -44,11 +44,11 @@ test('串门直播播放器：有思考时间、逐字输入、句间停顿，�
   assert.match(js, /stopWatchPlayback\(\);/);
 });
 
-test('串门直播样式与缓存：逐字光标会闪、正在说话状态有样式，SW 缓存升到 v17', () => {
+test('串门直播样式与缓存：逐字光标会闪、正在说话状态有样式，SW 缓存升到 v18', () => {
   assert.match(css, /\.watch-typing\.speaking\s*\{/);
   assert.match(css, /\.wmsg\.msg \.bubble\.typing-out::after\s*\{[\s\S]*?content:\s*'▍';[\s\S]*?animation:\s*blink/);
   assert.doesNotMatch(css, /backdrop-filter/);
-  assert.ok(swJs.includes("const CACHE_NAME = 'lianchong-v17';"));
+  assert.ok(swJs.includes("const CACHE_NAME = 'lianchong-v18';"));
 });
 
 test('串门默认轮数提升到 10 句：核心、入口、配置一致，提示词引导慢慢聊完整场', async () => {

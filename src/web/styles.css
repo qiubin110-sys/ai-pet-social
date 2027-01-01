@@ -482,6 +482,19 @@ html.keyboard-open .view[data-view="home"] .chat-list { min-height: 36px; }
   border-radius: 16px 16px 5px 16px;
   color: #3d2c39;
 }
+.msg.system { justify-content: center; }
+.msg.system .system-box {
+  max-width: 92%;
+  padding: 5px 12px;
+  border-radius: 12px;
+  background: #f3edf7;
+  border: 1px solid #e6dcef;
+  color: #7a6b8c;
+  font-size: 11.5px;
+  line-height: 1.45;
+  text-align: center;
+  word-break: break-word;
+}
 .avatar.mini {
   width: 26px;
   height: 26px;
