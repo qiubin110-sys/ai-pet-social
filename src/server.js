@@ -52,6 +52,7 @@ import {
   safeEqualString,
 } from './core/auth.js';
 import { httpError, publicErrorMessage, statusForError } from './core/errors.js';
+import { getOrderProvider, publicOrderProviderView } from './core/order-provider.js';
 import { needsMemoryCompaction } from './core/memory.js';
 import { LIMITS, countChars, requireText } from './core/moderation.js';
 import {
@@ -409,6 +410,7 @@ export function createServer({
           multiUser: true,
           runtime: 'node',
           inviteRequired: Boolean(String(inviteCode || '').trim()),
+          orderProvider: publicOrderProviderView(getOrderProvider(env)),
         });
       }
 
@@ -745,6 +747,48 @@ export function createServer({
           app.flush();
           const state = await stateWithVisits(outcome.snapshot, userStore, auth.user.id);
           return json(res, 200, { ok: true, revoked: outcome.count, state });
+        }
+
+        if (pathname === '/api/order/intent' && req.method === 'POST') {
+          await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
+          const body = await readJson(req, 16 * 1024);
+          const outcome = await withUserLock(auth.user.id, async () => {
+            const userApp = await getUserApp(auth.user.id);
+            const result = await userApp.orderIntent(body);
+            userApp.flush();
+            return result;
+          });
+          const { snapshot, ...payload } = outcome;
+          const state = await stateWithVisits(snapshot, userStore, auth.user.id);
+          return json(res, 200, { ...payload, state });
+        }
+
+        if (pathname === '/api/order/confirm' && req.method === 'POST') {
+          await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
+          const body = await readJson(req, 16 * 1024);
+          const outcome = await withUserLock(auth.user.id, async () => {
+            const userApp = await getUserApp(auth.user.id);
+            const result = userApp.orderConfirm(body);
+            userApp.flush();
+            return result;
+          });
+          const { snapshot, ...payload } = outcome;
+          const state = await stateWithVisits(snapshot, userStore, auth.user.id);
+          return json(res, 200, { ok: true, ...payload, state });
+        }
+
+        if (pathname === '/api/order/handoff' && req.method === 'POST') {
+          await limit(req, [['settingsUser', auth.user.id], ['settingsIp', 'ip']]);
+          const body = await readJson(req, 16 * 1024);
+          const outcome = await withUserLock(auth.user.id, async () => {
+            const userApp = await getUserApp(auth.user.id);
+            const result = await userApp.orderHandoff(body);
+            userApp.flush();
+            return result;
+          });
+          const { snapshot, ...payload } = outcome;
+          const state = await stateWithVisits(snapshot, userStore, auth.user.id);
+          return json(res, 200, { ...payload, state });
         }
 
         if (pathname === '/api/connectors' && req.method === 'POST') {

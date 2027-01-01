@@ -57,6 +57,24 @@ export const ACTION_CATALOG = {
     description: '把你的备忘录整理为文本文件',
     targetLabel: '个人备忘录文件',
   },
+  'order.submit': {
+    level: 'L2',
+    title: '提交订单',
+    description: '按你选定的候选和金额上限生成订单草稿；确认后到第三方官方小程序下单，提交与支付由你本人在官方页面完成',
+    targetLabel: '第三方官方小程序',
+  },
+  'payment.pay': {
+    level: 'L2',
+    title: '付款与支付',
+    description: '涉及付款、退款或售后；支付密码和验证码必须由你在官方页面本人输入',
+    targetLabel: '第三方官方收银台',
+  },
+  'account.authorize': {
+    level: 'L2',
+    title: '第三方账号授权',
+    description: '登录或授权第三方小程序账号；授权由你本人在官方页面完成',
+    targetLabel: '第三方账号',
+  },
 };
 
 /** 大权限分类口径：供设置页说明与后续订单/交易能力接入时复用。 */

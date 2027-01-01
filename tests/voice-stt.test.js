@@ -127,6 +127,9 @@ test('语音输入接线：前端走 MediaRecorder + /api/stt，安卓清单声�
   assert.match(appJs, /new window\.MediaRecorder/);
   assert.match(appJs, /api\('\/api\/stt'/);
   assert.match(appJs, /audioBitsPerSecond:\s*32000/);
+  assert.match(appJs, /function putVoiceTextIntoInput\(text\)/);
+  assert.match(appJs, /已转成文字，确认后再点发送/);
+  assert.doesNotMatch(appJs, /putVoiceTextIntoInput\(text\);\s*[\s\S]{0,80}submitChat\(text\)/);
   assert.match(appJs, /SpeechRecognition \|\| window\.webkitSpeechRecognition/);
   assert.match(worker, /pathname === '\/api\/stt'/);
   assert.match(server, /pathname === '\/api\/stt'/);

@@ -85,6 +85,10 @@
   var lifeTab = 'journal';
   var lifeSheetMode = '';
   var trustSheetOpen = false;
+  var orderSheetOpen = false;
+  var orderBusy = false;
+  var orderCandidates = [];
+  var orderLastMessage = '';
   var homeStatusData = { title: '', sub: '', goText: '去看它', goView: 'room', goRoomId: '' };
   var voiceRecognition = null;
   var voiceRecording = false;
@@ -737,6 +741,7 @@
     renderKnockUi();
     renderHomeTrustPending();
     if (trustSheetOpen) renderTrustSheet();
+    if (orderSheetOpen) renderOrderSheet();
     if (lifeSheetMode) renderLifeSheet();
     if (currentView === 'life' && !lifeFormFocused()) renderLife();
   }
@@ -1093,6 +1098,10 @@
     lifeBusy = true;
     api('/api/trust/request', { method: 'POST', body: { id: id, decision: decision } }).then(function (res) {
       if (res && res.state) applySnapshot(res.state);
+      if (res && res.executed && res.executed.kind === 'order' && res.executed.handoffToken && res.executed.orderId) {
+        showToast('已确认，正在打开官方入口…');
+        return requestOrderHandoff(res.executed.orderId, res.executed.handoffToken);
+      }
       if (res && res.executed && res.executed.text) showToast(res.executed.text.slice(0, 60));
       else if (decision === 'deny') showToast('好，这次不做了');
       else showToast(decision === 'once' ? '已允许本次' : decision === 'day' ? '今天不再询问' : '已允许');
@@ -1478,6 +1487,144 @@
     if (!mask) return;
     mask.classList.remove('open');
     mask.setAttribute('aria-hidden', 'true');
+  }
+
+  /* ===== 订单入口（预留第三方适配层，未接入时只展示说明） ===== */
+  function orderStatusLabel(status) {
+    if (status === 'pending_confirmation') return '待确认';
+    if (status === 'confirmed') return '已确认，待跳转';
+    if (status === 'denied') return '已取消';
+    if (status === 'handoff_issued') return '已打开官方入口';
+    return status || '处理中';
+  }
+
+  function orderMoneyText(amount, currency) {
+    if (amount === null || amount === undefined || !isFinite(Number(amount))) return '以官方页面为准';
+    return currency === 'CNY' || !currency ? '¥' + Number(amount) : String(currency) + ' ' + Number(amount);
+  }
+
+  function renderOrderSheet() {
+    var box = $('#orderSheetContent');
+    if (!box || !state) return;
+    var entry = state.orderEntry || {};
+    var provider = entry.provider || {};
+    var steps = Array.isArray(entry.steps) ? entry.steps : [];
+    var html = '';
+    if (!entry.configured) {
+      html += '<div class="order-status-card"><div class="order-status-top"><span class="grant-chip">' + esc(provider.label || '未接入第三方平台') + '</span><b>订单入口已预留</b></div><p>' + esc(entry.message || '') + '</p></div>';
+      if (steps.length) html += '<ol class="order-steps">' + steps.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>';
+      html += '<div class="order-entry-note">现在还没有接入第三方购物、外卖平台，不会生成候选、订单或跳转链接。后续接入官方小程序后，这里会直接开放下单入口；账号授权、下单和支付仍在官方页面完成。</div>';
+    } else if (!entry.available) {
+      html += '<div class="order-status-card"><div class="order-status-top"><span class="grant-chip">' + esc(provider.label || '第三方平台') + '</span><b>候选能力未开放</b></div><p>' + esc(entry.message || '') + '</p></div>';
+    } else {
+      html += '<p class="life-sub">' + esc(entry.message || '') + '</p>';
+      html += '<form id="orderIntentForm" class="order-intent-form" autocomplete="off"><input id="orderIntentInput" type="text" maxlength="200" placeholder="想买什么、想吃什么…"><button type="submit" class="primary-btn" ' + (orderBusy ? 'disabled' : '') + '>让它整理</button></form>';
+      if (orderLastMessage) html += '<p class="order-entry-msg">' + esc(orderLastMessage) + '</p>';
+      if (orderCandidates.length) {
+        html += '<div class="order-candidate-list">' + orderCandidates.map(function (c) {
+          return '<div class="order-candidate"><div><b>' + esc(c.title || '') + '</b><small>' + esc(c.merchant || '') + (c.fulfillment ? ' · ' + esc(c.fulfillment) : '') + ' · ' + esc(orderMoneyText(c.amount, c.currency)) + '</small></div><button type="button" class="space-action-btn" data-order-candidate="' + esc(c.id) + '" ' + (orderBusy ? 'disabled' : '') + '>选这个</button></div>';
+        }).join('') + '</div>';
+      }
+      var recent = entry.recentOrders || [];
+      if (recent.length) {
+        html += '<div class="order-recent"><div class="card-head"><span>最近订单</span><em>' + recent.length + ' 条</em></div>' + recent.slice(0, 4).map(function (o) {
+          return '<div class="order-recent-row"><div><b>' + esc(o.title || '') + '</b><small>' + esc(o.merchant || '') + ' · 上限 ' + esc(orderMoneyText(o.amountLimit, o.currency)) + ' · ' + esc(orderStatusLabel(o.status)) + '</small></div></div>';
+        }).join('') + '</div>';
+      }
+    }
+    box.innerHTML = html;
+  }
+
+  function setOrderBusy(busy) {
+    orderBusy = !!busy;
+    var box = $('#orderSheetContent');
+    if (!box) return;
+    var controls = box.querySelectorAll('button, input');
+    for (var i = 0; i < controls.length; i++) controls[i].disabled = !!busy;
+  }
+
+  function openOrderSheet() {
+    orderCandidates = [];
+    orderLastMessage = '';
+    orderSheetOpen = true;
+    var mask = $('#orderMask');
+    if (!mask) return;
+    renderOrderSheet();
+    mask.classList.add('open');
+    mask.setAttribute('aria-hidden', 'false');
+  }
+
+  function closeOrderSheet() {
+    orderSheetOpen = false;
+    var mask = $('#orderMask');
+    if (!mask) return;
+    mask.classList.remove('open');
+    mask.setAttribute('aria-hidden', 'true');
+  }
+
+  function submitOrderIntent() {
+    if (orderBusy) return;
+    var input = $('#orderIntentInput');
+    var text = input && input.value ? String(input.value).trim() : '';
+    if (!text) { showToast('先说想买什么或想吃什么'); return; }
+    setOrderBusy(true);
+    api('/api/order/intent', { method: 'POST', body: { text: text } }).then(function (res) {
+      orderCandidates = res && Array.isArray(res.candidates) ? res.candidates : [];
+      orderLastMessage = res && res.message ? res.message : '';
+      orderBusy = false;
+      if (res && res.state) applySnapshot(res.state);
+      else if (orderSheetOpen) renderOrderSheet();
+      if (orderCandidates.length) showToast('整理好了几条候选');
+    }).catch(function (err) {
+      orderBusy = false;
+      orderLastMessage = err && err.message ? err.message : '订单入口暂时不可用';
+      if (orderSheetOpen) renderOrderSheet();
+      showToast(orderLastMessage);
+    });
+  }
+
+  function confirmOrderCandidate(candidateId) {
+    if (!candidateId || orderBusy) return;
+    var chosen = null;
+    for (var i = 0; i < orderCandidates.length; i++) {
+      if (orderCandidates[i] && orderCandidates[i].id === candidateId) { chosen = orderCandidates[i]; break; }
+    }
+    if (!chosen) return;
+    if (chosen.amount === null || chosen.amount === undefined) {
+      showToast('这条候选没有标价，等它接入平台后再确认金额');
+      return;
+    }
+    setOrderBusy(true);
+    api('/api/order/confirm', { method: 'POST', body: { candidateId: chosen.id, amountLimit: chosen.amount } }).then(function (res) {
+      orderCandidates = [];
+      orderLastMessage = '';
+      orderBusy = false;
+      if (res && res.state) applySnapshot(res.state);
+      closeOrderSheet();
+      showToast('已生成待确认订单，请在聊天里确认');
+    }).catch(function (err) {
+      setOrderBusy(false);
+      showToast('提交失败：' + (err && err.message ? err.message : '请稍后再试'));
+    });
+  }
+
+  function requestOrderHandoff(orderId, token) {
+    return api('/api/order/handoff', { method: 'POST', body: { orderId: orderId, token: token } }).then(function (res) {
+      if (res && res.state) applySnapshot(res.state);
+      var handoff = res && res.handoff;
+      if (handoff && handoff.type === 'url' && handoff.url) {
+        try { window.open(handoff.url, '_blank', 'noopener'); } catch (e) {}
+        showToast('已打开官方页面，请在官方页面里完成下单和支付');
+      } else if (handoff && handoff.type === 'miniapp') {
+        try { window.dispatchEvent(new CustomEvent('lianchong:order-handoff', { detail: handoff })); } catch (e) {}
+        showToast('已准备好官方小程序入口');
+      } else {
+        showToast('已准备好订单入口');
+      }
+      return res;
+    }).catch(function (err) {
+      showToast('打开官方入口失败：' + (err && err.message ? err.message : '请稍后再试'));
+    });
   }
   function scrollChatToBottom() {
     var list = $('#chatList');
@@ -4754,6 +4901,16 @@
       });
     }
 
+    function putVoiceTextIntoInput(text) {
+      var input = $('#chatInput');
+      if (input) {
+        input.value = text;
+        try { input.focus(); } catch (e) {}
+        try { input.setSelectionRange(text.length, text.length); } catch (e) {}
+      }
+      showToast(sending ? '已经转成文字，等它回完再发送' : '已转成文字，确认后再点发送');
+    }
+
     function uploadVoiceBlob(blob) {
       if (!blob || blob.size < 64) {
         voiceBusy = false;
@@ -4774,13 +4931,7 @@
           showToast('没听清，再说一次吧');
           return;
         }
-        var input = $('#chatInput');
-        if (input) input.value = text;
-        if (sending) {
-          showToast('已经转成文字，等它回完再发送');
-          return;
-        }
-        submitChat(text);
+        putVoiceTextIntoInput(text);
       }).catch(function (err) {
         showToast('语音识别失败：' + ((err && err.message) || '请再试一次'));
       }).then(function () {
@@ -4900,11 +5051,8 @@
           var text = '';
           try { text = event.results[0][0].transcript || ''; } catch (e) {}
           text = String(text).trim();
-          var input = $('#chatInput');
           if (!text) return;
-          if (input) input.value = text;
-          if (sending) showToast('已经转成文字，等它回完再发送');
-          else submitChat(text);
+          putVoiceTextIntoInput(text);
         };
         voiceRecognition.onerror = function (event) {
           if (event && event.error === 'not-allowed') showToast('没有麦克风权限，请在系统设置里允许');
@@ -5218,6 +5366,14 @@
       if (target.closest('#openPrefsBtn')) { openLifeSheet('prefs'); return; }
       if (target.closest('#roomTrustBtn')) { openTrustSheet(); return; }
       if (target.closest('#closeTrustSheetBtn') || target.id === 'trustMask') { closeTrustSheet(); return; }
+      if (target.closest('#chatOrderBtn')) { openOrderSheet(); return; }
+      if (target.closest('#closeOrderSheetBtn') || target.id === 'orderMask') { closeOrderSheet(); return; }
+      var orderCandBtn = target.closest('[data-order-candidate]');
+      if (orderCandBtn) {
+        e.preventDefault();
+        confirmOrderCandidate(orderCandBtn.getAttribute('data-order-candidate') || '');
+        return;
+      }
       if (target.closest('#openPetProfileBtn')) { openPetProfileSheet(); return; }
       if (target.closest('#closePetProfileBtn') || target.id === 'petProfileMask') { closePetProfileSheet(); return; }
       if (target.closest('#openPersonaBtn')) { openPersonaSheet(); return; }
@@ -5519,6 +5675,15 @@
     if (lifeContentEl) lifeContentEl.addEventListener('submit', handleLifeFormSubmit);
     var lifeSheetBodyEl = $('#lifeSheetBody');
     if (lifeSheetBodyEl) lifeSheetBodyEl.addEventListener('submit', handleLifeFormSubmit);
+    var orderSheetContentEl = $('#orderSheetContent');
+    if (orderSheetContentEl) {
+      orderSheetContentEl.addEventListener('submit', function (e) {
+        if (e.target && e.target.id === 'orderIntentForm') {
+          e.preventDefault();
+          submitOrderIntent();
+        }
+      });
+    }
     var checkUpdateBtn = $('#checkUpdateBtn');
     if (checkUpdateBtn) checkUpdateBtn.addEventListener('click', function () { checkUpdate(true); });
     var installUpdateBtn = $('#installUpdateBtn');

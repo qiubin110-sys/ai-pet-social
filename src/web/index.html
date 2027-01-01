@@ -211,6 +211,7 @@
             <div class="chat-list" id="chatList"></div>
             <div id="homeTrustPending"></div>
             <form class="composer" id="chatForm" autocomplete="off">
+              <button type="button" class="composer-icon-btn" id="chatOrderBtn" aria-label="订单入口" title="订单入口">🛍️</button>
               <button type="button" class="composer-icon-btn" id="chatVoiceBtn" aria-label="语音输入" title="语音输入" hidden>🎤</button>
               <input id="chatInput" type="text" placeholder="说点什么…" maxlength="300">
               <button type="submit" id="chatSendBtn" aria-label="发送">↑</button>
@@ -653,6 +654,18 @@
             <button type="button" class="close-btn" id="closeLifeSheetBtn" aria-label="关闭">✕</button>
           </div>
           <div id="lifeSheetBody"></div>
+        </div>
+      </div>
+
+      <!-- 订单入口底部弹层（第三方平台未接入时展示预留状态） -->
+      <div class="sheet-mask" id="orderMask" aria-hidden="true">
+        <div class="sheet order-sheet" role="dialog" aria-modal="true" aria-labelledby="orderSheetTitle">
+          <div class="sheet-handle"></div>
+          <div class="sheet-head">
+            <b id="orderSheetTitle">订单入口</b>
+            <button type="button" class="close-btn" id="closeOrderSheetBtn" aria-label="关闭">✕</button>
+          </div>
+          <div id="orderSheetContent"></div>
         </div>
       </div>
 

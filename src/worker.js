@@ -47,6 +47,7 @@ import {
   publicFeedback,
 } from './core/feedback.js';
 import { httpError, publicErrorMessage, statusForError } from './core/errors.js';
+import { getOrderProvider, publicOrderProviderView } from './core/order-provider.js';
 import { LIMITS, countChars, requireText } from './core/moderation.js';
 import {
   classifyRegistrationInvite,
@@ -445,6 +446,7 @@ export default {
           semanticMemory: Boolean(embedder),
           semanticModel: embedder ? embedder.model : '',
           voiceInput: voiceInputAvailable(env),
+          orderProvider: publicOrderProviderView(getOrderProvider(env)),
         });
       }
 
@@ -916,6 +918,63 @@ export default {
           await userStore.saveUserState(userId, app.serialize());
           const state = await stateWithVisits(outcome.snapshot, userStore, userId);
           return jsonResponse({ ok: true, revoked: outcome.count, state });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
+      if (pathname === '/api/order/intent' && method === 'POST') {
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        if (!(await userStore.acquireLock(userId, 60000))) {
+          return jsonResponse({ error: '宠物正在忙，等它忙完再试' }, 409);
+        }
+        try {
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          const outcome = await app.orderIntent(body);
+          await userStore.saveUserState(userId, app.serialize());
+          const { snapshot, ...payload } = outcome;
+          const state = await stateWithVisits(snapshot, userStore, userId);
+          return jsonResponse({ ok: true, ...payload, state });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
+      if (pathname === '/api/order/confirm' && method === 'POST') {
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        if (!(await userStore.acquireLock(userId, 60000))) {
+          return jsonResponse({ error: '宠物正在忙，等它忙完再试' }, 409);
+        }
+        try {
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          const outcome = app.orderConfirm(body);
+          await userStore.saveUserState(userId, app.serialize());
+          const { snapshot, ...payload } = outcome;
+          const state = await stateWithVisits(snapshot, userStore, userId);
+          return jsonResponse({ ok: true, ...payload, state });
+        } finally {
+          await userStore.releaseLock(userId).catch(() => {});
+        }
+      }
+
+      if (pathname === '/api/order/handoff' && method === 'POST') {
+        await limit([['settingsUser', userId], ['settingsIp', await getIpHash()]]);
+        const body = await readJson(request, SMALL_BODY_LIMIT);
+        if (!(await userStore.acquireLock(userId, 60000))) {
+          return jsonResponse({ error: '宠物正在忙，等它忙完再试' }, 409);
+        }
+        try {
+          const initialState = await userStore.loadUserState(userId);
+          const { app } = createRuntimeApp(env, initialState);
+          const outcome = await app.orderHandoff(body);
+          await userStore.saveUserState(userId, app.serialize());
+          const { snapshot, ...payload } = outcome;
+          const state = await stateWithVisits(snapshot, userStore, userId);
+          return jsonResponse({ ok: true, ...payload, state });
         } finally {
           await userStore.releaseLock(userId).catch(() => {});
         }

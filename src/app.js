@@ -51,6 +51,15 @@ import {
   recordAudit,
 } from './core/trust.js';
 import {
+  ensureOrderEntry,
+  buildOrderEntryView,
+  createOrderIntent,
+  createOrderDraft,
+  approveOrder,
+  denyOrder,
+  issueOrderHandoff,
+} from './core/order-entry.js';
+import {
   ensureConnectors,
   buildConnectorsView,
   addCalendarEvent,
@@ -221,7 +230,9 @@ export function createApp(options = {}) {
   let companion = ensureCompanion(saved?.companion || null);
   let spaces = ensureSpaces(saved?.spaces || null);
   let trust = ensureTrust(saved?.trust || null);
+  let orderEntry = ensureOrderEntry(saved?.orderEntry || null);
   let connectors = ensureConnectors(saved?.connectors || null);
+  const orderEnv = options.orderEnv || options.env || {};
   const nowMs = () => {
     const value = typeof now === 'function' ? now() : Date.now();
     const ms = value instanceof Date ? value.getTime() : Number(value);
@@ -355,6 +366,7 @@ export function createApp(options = {}) {
     companion,
     spaces,
     trust,
+    orderEntry,
     connectors,
     ownerAgentId,
     agents: [...agents.values()],
@@ -479,6 +491,7 @@ export function createApp(options = {}) {
       companion: buildCompanionView(companion, { owner: ownerCard, spaces, nowMs: nowMs() }),
       spaces: buildSpacesView(spaces, nowMs()),
       trust: buildTrustView(trust, nowMs()),
+      orderEntry: buildOrderEntryView(orderEntry, orderEnv, { nowMs: nowMs() }),
       connectors: buildConnectorsView(connectors, nowMs()),
     };
   }
@@ -838,13 +851,83 @@ export function createApp(options = {}) {
     return result;
   }
 
+  /** 订单入口：未接入第三方平台时如实返回预留状态；接入后由适配器给出候选。 */
+  async function orderIntent(input = {}) {
+    if (!onboarded) throw httpError(400, '请先完成宠物配置');
+    const outcome = await createOrderIntent(orderEntry, input, { env: orderEnv, nowMs: nowMs() });
+    journal.append('order.intent', {
+      status: outcome.status,
+      configured: outcome.configured === true,
+      candidateCount: Array.isArray(outcome.candidates) ? outcome.candidates.length : 0,
+    }, { scope: 'system' });
+    saveSoon();
+    return { ...outcome, snapshot: snapshot() };
+  }
+
+  /** 把选中的候选生成待确认订单，并创建 order.submit 大权限待确认请求。 */
+  function orderConfirm(input = {}) {
+    if (!onboarded) throw httpError(400, '请先完成宠物配置');
+    const outcome = createOrderDraft(orderEntry, trust, input, { env: orderEnv, nowMs: nowMs() });
+    journal.append('order.confirm_requested', {
+      orderId: outcome.order.id,
+      action: 'order.submit',
+    }, { scope: 'system' });
+    saveSoon();
+    return { ...outcome, snapshot: snapshot() };
+  }
+
+  /** 校验一次性确认令牌后，向第三方适配器换取官方小程序/官方页面跳转参数。 */
+  async function orderHandoff(input = {}) {
+    if (!onboarded) throw httpError(400, '请先完成宠物配置');
+    const outcome = await issueOrderHandoff(orderEntry, trust, input, { env: orderEnv, nowMs: nowMs() });
+    journal.append('order.handoff', {
+      orderId: outcome.order.id,
+      handoffType: outcome.handoff.type,
+    }, { scope: 'system' });
+    saveSoon();
+    return { ...outcome, snapshot: snapshot() };
+  }
+
   async function decideTrust(id, decision) {
     if (!onboarded) throw httpError(400, '请先完成宠物配置');
     const request = decideTrustRequest(trust, id, decision, nowMs());
     if (request.status === 'denied') {
+      if (request.payload && request.payload.orderId) {
+        denyOrder(orderEntry, request.payload.orderId, nowMs());
+        journal.append('order.denied', { orderId: request.payload.orderId }, { scope: 'system' });
+      }
       pushPetMessage('好，那这次就不做啦。');
       saveSoon();
       return { request: { id: request.id, status: request.status, decision: request.decision }, executed: null, snapshot: snapshot() };
+    }
+    if (request.status === 'approved' && request.payload && request.payload.orderId) {
+      let approved = null;
+      try {
+        approved = approveOrder(orderEntry, request.payload.orderId, nowMs());
+      } catch (err) {
+        saveSoon();
+        return {
+          request: { id: request.id, status: request.status, decision: request.decision },
+          executed: { ok: false, kind: 'order', text: err && err.message ? err.message : '订单已经失效，请重新选一下。' },
+          snapshot: snapshot(),
+        };
+      }
+      journal.append('order.approved', {
+        orderId: approved.order.id,
+        action: request.action,
+      }, { scope: 'system' });
+      saveSoon();
+      return {
+        request: { id: request.id, status: request.status, decision: request.decision },
+        executed: {
+          ok: true,
+          kind: 'order',
+          orderId: approved.order.id,
+          handoffToken: approved.token,
+          text: '已确认，正在带你去官方小程序下单',
+        },
+        snapshot: snapshot(),
+      };
     }
     if (request.status === 'approved' && request.payload && request.payload.skillId) {
       const agent = agents.get(ownerAgentId);
@@ -1087,6 +1170,7 @@ export function createApp(options = {}) {
     companion = ensureCompanion(null);
     spaces = ensureSpaces(null);
     trust = ensureTrust(null);
+    orderEntry = ensureOrderEntry(null);
     connectors = ensureConnectors(null);
     owner.location = 'home';
     owner.skills = [...CORE_SKILL_IDS];
@@ -1159,6 +1243,7 @@ export function createApp(options = {}) {
     companion = ensureCompanion(null);
     spaces = ensureSpaces(null);
     trust = ensureTrust(null);
+    orderEntry = ensureOrderEntry(null);
     connectors = ensureConnectors(null);
     registry.rooms = [createPrimaryRoom(ownerAgentId)];
     agents.clear();
@@ -1421,6 +1506,9 @@ export function createApp(options = {}) {
     updatePersona,
     connectorAction,
     exportConnector,
+    orderIntent,
+    orderConfirm,
+    orderHandoff,
     decideTrust,
     revokeTrust,
     revokeAllTrust,
