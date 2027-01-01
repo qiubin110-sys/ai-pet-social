@@ -88,6 +88,12 @@
   var homeStatusData = { title: '', sub: '', goText: '去看它', goView: 'room', goRoomId: '' };
   var voiceRecognition = null;
   var voiceRecording = false;
+  var voiceRecorder = null;
+  var voiceStream = null;
+  var voiceChunks = [];
+  var voiceStarting = false;
+  var voiceBusy = false;
+  var voiceTimer = null;
   var petAnimTimer = null;
 
   var onboarding = null;
@@ -4697,17 +4703,181 @@
   function setupVoiceInput() {
     var btn = $('#chatVoiceBtn');
     if (!btn) return;
+    var canRecord = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
     var Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Recognition) {
+    if (!canRecord && !Recognition) {
       btn.hidden = true;
       return;
     }
     btn.hidden = false;
-    btn.addEventListener('click', function () {
-      if (voiceRecording && voiceRecognition) {
-        try { voiceRecognition.stop(); } catch (e) {}
+
+    function resetVoiceButton() {
+      btn.disabled = false;
+      btn.classList.remove('recording');
+      btn.textContent = '🎤';
+      btn.setAttribute('aria-label', '语音输入');
+    }
+
+    function pickAudioMime() {
+      if (!window.MediaRecorder || typeof window.MediaRecorder.isTypeSupported !== 'function') return '';
+      var types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+      for (var i = 0; i < types.length; i++) {
+        if (window.MediaRecorder.isTypeSupported(types[i])) return types[i];
+      }
+      return '';
+    }
+
+    function releaseVoiceStream() {
+      if (voiceTimer) { clearTimeout(voiceTimer); voiceTimer = null; }
+      if (voiceStream) {
+        try { voiceStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} }); } catch (e) {}
+        voiceStream = null;
+      }
+    }
+
+    function blobToBase64(blob) {
+      return new Promise(function (resolve, reject) {
+        var reader = new FileReader();
+        reader.onload = function () {
+          var data = String(reader.result || '');
+          var comma = data.indexOf(',');
+          resolve(comma >= 0 ? data.slice(comma + 1) : data);
+        };
+        reader.onerror = function () { reject(new Error('读取录音失败')); };
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    function uploadVoiceBlob(blob) {
+      if (!blob || blob.size < 64) {
+        voiceBusy = false;
+        resetVoiceButton();
+        showToast('没听到声音，再说一次吧');
         return;
       }
+      voiceBusy = true;
+      btn.disabled = true;
+      btn.classList.remove('recording');
+      btn.textContent = '…';
+      btn.setAttribute('aria-label', '正在识别语音');
+      blobToBase64(blob).then(function (audio) {
+        return api('/api/stt', { method: 'POST', body: { audio: audio } });
+      }).then(function (res) {
+        var text = String((res && res.text) || '').trim();
+        if (!text) {
+          showToast('没听清，再说一次吧');
+          return;
+        }
+        var input = $('#chatInput');
+        if (input) input.value = text;
+        if (sending) {
+          showToast('已经转成文字，等它回完再发送');
+          return;
+        }
+        submitChat(text);
+      }).catch(function (err) {
+        showToast('语音识别失败：' + ((err && err.message) || '请再试一次'));
+      }).then(function () {
+        voiceBusy = false;
+        resetVoiceButton();
+      });
+    }
+
+    function stopVoiceRecording() {
+      if (voiceTimer) { clearTimeout(voiceTimer); voiceTimer = null; }
+      var rec = voiceRecorder;
+      if (!rec || rec.state === 'inactive') {
+        voiceRecording = false;
+        releaseVoiceStream();
+        resetVoiceButton();
+        return;
+      }
+      try {
+        rec.stop();
+      } catch (e) {
+        voiceRecording = false;
+        voiceRecorder = null;
+        releaseVoiceStream();
+        resetVoiceButton();
+      }
+    }
+
+    function startVoiceRecording() {
+      if (voiceStarting || voiceRecording || voiceBusy) return;
+      voiceStarting = true;
+      showToast('正在打开麦克风…');
+      var audioConstraints = { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } };
+      navigator.mediaDevices.getUserMedia(audioConstraints).then(function (stream) {
+        voiceStarting = false;
+        if (voiceRecording || voiceBusy) {
+          try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+          return;
+        }
+        voiceStream = stream;
+        var mime = pickAudioMime();
+        var options = { audioBitsPerSecond: 32000 };
+        if (mime) options.mimeType = mime;
+        var rec;
+        try {
+          rec = new window.MediaRecorder(stream, options);
+        } catch (e) {
+          try {
+            rec = new window.MediaRecorder(stream);
+          } catch (e2) {
+            releaseVoiceStream();
+            showToast('当前环境无法使用语音输入');
+            return;
+          }
+        }
+        voiceRecorder = rec;
+        voiceChunks = [];
+        rec.ondataavailable = function (event) {
+          if (event && event.data && event.data.size) voiceChunks.push(event.data);
+        };
+        rec.onerror = function () {
+          voiceRecording = false;
+          voiceRecorder = null;
+          releaseVoiceStream();
+          resetVoiceButton();
+          showToast('录音失败，请再试一次');
+        };
+        rec.onstop = function () {
+          var blob = new Blob(voiceChunks, { type: (rec && rec.mimeType) || mime || 'audio/webm' });
+          voiceChunks = [];
+          voiceRecording = false;
+          voiceRecorder = null;
+          releaseVoiceStream();
+          uploadVoiceBlob(blob);
+        };
+        try {
+          rec.start();
+        } catch (e3) {
+          voiceRecorder = null;
+          releaseVoiceStream();
+          resetVoiceButton();
+          showToast('当前环境无法使用语音输入');
+          return;
+        }
+        voiceRecording = true;
+        btn.classList.add('recording');
+        btn.textContent = '⏹';
+        btn.setAttribute('aria-label', '结束录音');
+        showToast('正在听你说话，再点一下结束');
+        voiceTimer = setTimeout(function () {
+          if (!voiceRecording) return;
+          showToast('已经录满 30 秒，自动结束');
+          stopVoiceRecording();
+        }, 30000);
+      }).catch(function (err) {
+        voiceStarting = false;
+        var name = err && err.name ? err.name : '';
+        if (name === 'NotAllowedError' || name === 'SecurityError') showToast('没有麦克风权限，请在系统设置里允许');
+        else if (name === 'NotFoundError') showToast('没有找到麦克风');
+        else showToast('当前环境无法使用语音输入');
+      });
+    }
+
+    function startSpeechRecognitionFallback() {
       try {
         voiceRecognition = new Recognition();
         voiceRecognition.lang = 'zh-CN';
@@ -4727,25 +4897,40 @@
           var input = $('#chatInput');
           if (!text) return;
           if (input) input.value = text;
-          if (text) submitChat(text);
+          if (sending) showToast('已经转成文字，等它回完再发送');
+          else submitChat(text);
         };
         voiceRecognition.onerror = function (event) {
-          if (event && event.error === 'not-allowed') showToast('没有麦克风权限，请在浏览器设置里允许');
+          if (event && event.error === 'not-allowed') showToast('没有麦克风权限，请在系统设置里允许');
           else if (event && event.error === 'no-speech') showToast('没听到声音，再说一次吧');
           else showToast('语音没听清，再试一次吧');
         };
         voiceRecognition.onend = function () {
           voiceRecording = false;
-          btn.classList.remove('recording');
-          btn.textContent = '🎤';
+          resetVoiceButton();
         };
         voiceRecognition.start();
       } catch (e) {
         if (voiceRecognition && voiceRecognition.state === 'listening') {
           try { voiceRecognition.stop(); } catch (e2) {}
         }
+        resetVoiceButton();
         showToast('当前环境无法使用语音输入');
       }
+    }
+
+    btn.addEventListener('click', function () {
+      if (voiceBusy) return;
+      if (canRecord) {
+        if (voiceRecording) stopVoiceRecording();
+        else if (!voiceStarting) startVoiceRecording();
+        return;
+      }
+      if (voiceRecording && voiceRecognition) {
+        try { voiceRecognition.stop(); } catch (e) {}
+        return;
+      }
+      startSpeechRecognitionFallback();
     });
   }
 

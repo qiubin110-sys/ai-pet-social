@@ -7,6 +7,8 @@ export const DEFAULT_RATE_LIMITS = {
   loginAccount: { limit: 20, windowMs: 10 * 60 * 1000 },
   chatUser: { limit: 12, windowMs: 60 * 1000 },
   chatIp: { limit: 30, windowMs: 60 * 1000 },
+  sttUser: { limit: 10, windowMs: 60 * 1000 },
+  sttIp: { limit: 24, windowMs: 60 * 1000 },
   visitUser: { limit: 6, windowMs: 60 * 1000 },
   visitIp: { limit: 12, windowMs: 60 * 1000 },
   searchUser: { limit: 60, windowMs: 60 * 1000 },

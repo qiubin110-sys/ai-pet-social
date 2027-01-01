@@ -27,6 +27,12 @@ import {
 } from './core/daily.js';
 import { APP_VERSION } from './core/app-version.js';
 import {
+  VOICE_BODY_LIMIT,
+  normalizeVoiceAudio,
+  transcribeVoiceAudio,
+  voiceInputAvailable,
+} from './core/voice-stt.js';
+import {
   FEEDBACK_DAILY_LIMIT,
   FEEDBACK_LIST_LIMIT,
   buildFeedbackRecord,
@@ -799,6 +805,22 @@ export function createServer({
           const row = await withUserLock(auth.user.id, () => userStore.deleteFeedback(feedbackId, auth.user.id));
           if (!row) return json(res, 404, { error: '反馈不存在' });
           return json(res, 200, { ok: true, deleted: true, id: feedbackId });
+        }
+
+        if (pathname === '/api/stt' && req.method === 'POST') {
+          await limit(req, [['sttUser', auth.user.id], ['sttIp', 'ip']]);
+          if (!voiceInputAvailable({ AI: env.AI })) {
+            return json(res, 503, { error: '语音输入暂不可用，请稍后再试' });
+          }
+          const body = await readJson(req, VOICE_BODY_LIMIT);
+          const audio = normalizeVoiceAudio(body.audio);
+          try {
+            const result = await transcribeVoiceAudio(env.AI, audio);
+            return json(res, 200, { ok: true, text: result.text, model: result.model });
+          } catch (err) {
+            console.warn('voice stt failed:', err && err.message ? err.message : err);
+            return json(res, 502, { error: '语音识别失败，请再试一遍' });
+          }
         }
 
         if (pathname === '/api/chat' && req.method === 'POST') {

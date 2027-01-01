@@ -34,6 +34,12 @@ import {
 } from './core/daily.js';
 import { APP_VERSION } from './core/app-version.js';
 import {
+  VOICE_BODY_LIMIT,
+  normalizeVoiceAudio,
+  transcribeVoiceAudio,
+  voiceInputAvailable,
+} from './core/voice-stt.js';
+import {
   FEEDBACK_DAILY_LIMIT,
   FEEDBACK_LIST_LIMIT,
   buildFeedbackRecord,
@@ -438,6 +444,7 @@ export default {
           inviteRequired: Boolean(String(env.INVITE_CODE || '').trim()),
           semanticMemory: Boolean(embedder),
           semanticModel: embedder ? embedder.model : '',
+          voiceInput: voiceInputAvailable(env),
         });
       }
 
@@ -624,6 +631,22 @@ export default {
           await userStore.revokeNotificationDevice(await hashToken(rawToken), userId);
         }
         return jsonResponse({ ok: true });
+      }
+
+      if (pathname === '/api/stt' && method === 'POST') {
+        await limit([['sttUser', userId], ['sttIp', await getIpHash()]]);
+        if (!voiceInputAvailable(env)) {
+          return jsonResponse({ error: '语音输入暂不可用，请稍后再试' }, 503);
+        }
+        const body = await readJson(request, VOICE_BODY_LIMIT);
+        const audio = normalizeVoiceAudio(body.audio);
+        try {
+          const result = await transcribeVoiceAudio(env.AI, audio);
+          return jsonResponse({ ok: true, text: result.text, model: result.model });
+        } catch (err) {
+          console.warn('voice stt failed:', err && err.message ? err.message : err);
+          return jsonResponse({ error: '语音识别失败，请再试一遍' }, 502);
+        }
       }
 
       if (pathname === '/api/events' && method === 'GET') {

@@ -48,10 +48,10 @@ test('版本接口携带与线上 APK 一致的 SHA-256 校验值', () => {
   const versionSrc = read('src/core/app-version.js');
   const hashMatch = versionSrc.match(/apkSha256:\s*'([0-9a-f]{64})'/);
   assert.ok(hashMatch, 'app-version.js 必须带 64 位小写 SHA-256');
-  assert.match(versionSrc, /versionCode:\s*10/);
-  assert.match(versionSrc, /versionName:\s*'1\.5\.0'/);
+  assert.match(versionSrc, /versionCode:\s*11/);
+  assert.match(versionSrc, /versionName:\s*'1\.5\.1'/);
   assert.match(read('src/worker.js'), /apkSha256:\s*APP_VERSION\.apkSha256/);
   assert.match(read('src/server.js'), /apkSha256:\s*APP_VERSION\.apkSha256/);
-  assert.match(read('mobile/android/app/build.gradle'), /versionCode 10/);
-  assert.match(read('mobile/android/app/build.gradle'), /versionName "1\.5\.0"/);
+  assert.match(read('mobile/android/app/build.gradle'), /versionCode 11/);
+  assert.match(read('mobile/android/app/build.gradle'), /versionName "1\.5\.1"/);
 });

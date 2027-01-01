@@ -66,8 +66,8 @@ test('启动回归：首屏 booting 隐藏占位页，state 渲染完成前不�
   const finishBody = sliceBetween(appJs, 'function finishOnboarding() {', 'function renderTabs() {');
   assert.ok(finishBody.indexOf('applySnapshot(res.state);') < finishBody.indexOf('showSessionAfterRender();'));
 
-  // 启动壳缓存升级到 v12（直播台布局调整）
-  assert.ok(swJs.includes("const CACHE_NAME = 'lianchong-v14';"));
+  // 启动壳缓存升级到 v15（语音输入）
+  assert.ok(swJs.includes("const CACHE_NAME = 'lianchong-v15';"));
   assert.ok(!swJs.includes("const CACHE_NAME = 'ai-pet-social-v4';"));
 });
 
@@ -93,7 +93,7 @@ test('品牌一致：应用名统一为「连宠」', () => {
   assert.equal(capacitor.appName, '连宠');
   assert.match(strings, /<string name="app_name">连宠<\/string>/);
   assert.match(strings, /<string name="title_activity_main">连宠<\/string>/);
-  assert.equal(packageJson.version, '1.5.0');
+  assert.equal(packageJson.version, '1.5.1');
   assert.ok(!html.includes('AI 宠物社交'));
   assert.ok(!appJs.includes('AI 宠物社交'));
   assert.ok(!strings.includes('AI宠物社交'));
