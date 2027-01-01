@@ -106,22 +106,23 @@ test('我的手账：拆成手账 / 日程与提醒两个页签，表单全部�
   assert.ok(sliceBetween(js, 'function renderLifeSchedule(', 'function renderTrustSheet(').includes('data-export-kind="notes"'));
 });
 
-test('设置彻底列表化，人设与记忆合并进头像身份页，授权审计收回房间', () => {
+test('设置彻底列表化，人设与记忆合并进头像身份页，权限与记录放在设置', () => {
   const room = sliceBetween(html, 'data-view="room"', 'data-view="friends"');
-  assert.ok(room.includes('id="roomTrustBtn"'));
-  assert.ok(room.includes('id="roomTrustSummary"'));
-  assert.ok(room.includes('id="roomTrustFold"'));
+  assert.ok(!room.includes('roomTrust'), '权限与记录不再放在房间');
   assert.ok(room.includes('id="roomSkillsFold"'));
   assert.ok(html.includes('id="trustMask"'));
   assert.ok(html.includes('id="trustContent"'));
   assert.match(js, /function openTrustSheet\(/);
   assert.match(js, /function renderTrustSheet\(/);
+  assert.match(js, /#openTrustSheetBtn/);
   assert.ok(!sliceBetween(js, 'function renderLifeJournal(', 'function renderTrustSheet(').includes('有效授权'), '手账页不再混入授权审计');
 
   const settings = sliceBetween(html, 'data-view="settings"', 'id="drawerMask"');
-  for (const title of ['宠物与陪伴', '应用与账号']) {
+  for (const title of ['宠物与陪伴', '权限与安全', '应用与账号']) {
     assert.ok(settings.includes(title), '设置缺少分组 ' + title);
   }
+  assert.ok(settings.includes('id="openTrustSheetBtn"'));
+  assert.ok(settings.includes('权限与记录'));
   assert.ok(settings.includes('id="settingsBackBtn"'));
   assert.ok(settings.includes('id="openPetProfileBtn"'));
   assert.ok(settings.includes('id="openPrefsBtn"'));
@@ -188,17 +189,21 @@ test('聊天优先样式：首页聊天填满剩余高度，键盘弹出只隐�
   assert.match(css, /\.settings-row-btn\s*\{/);
 });
 
-test('房间页以宠物交流为先：访客簿前置，默认能力不再展示权限字段，大权限与记录单独收口', () => {
+test('房间页以宠物交流为先：访客簿前置，默认能力不再展示权限字段，权限与记录移到设置', () => {
   const room = sliceBetween(html, 'data-view="room"', 'data-view="life"');
   const visitorPos = room.indexOf('访客簿');
   const membersPos = room.indexOf('房间里现在有谁');
   assert.ok(visitorPos >= 0 && membersPos > visitorPos, '访客簿应排在房间成员之前');
   assert.match(room, /让它去串门/);
-  assert.match(room, /大权限与记录/);
+  assert.doesNotMatch(room, /权限与记录/);
+  assert.doesNotMatch(html, /大权限/);
+  assert.doesNotMatch(js, /大权限/);
   assert.match(room, /默认能力直接用，不用授权/);
   assert.match(room, /查天气、搜网页、读网页这些默认只读能力，学会后直接用，不用你授权/);
   assert.doesNotMatch(js, /权限：' \+ esc\(\(s\.permissions/);
   assert.match(js, /bigPermissionAreas/);
   assert.match(js, /trust-area-list/);
+  assert.match(js, /去设置处理/);
+  assert.doesNotMatch(js, /去房间处理/);
   assert.match(css, /\.trust-area-list\s*\{/);
 });

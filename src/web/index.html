@@ -283,19 +283,6 @@
               <div class="room-fold-body"><div id="roomNotes"></div></div>
             </details>
 
-            <details class="card room-fold trust-entry-card" id="roomTrustFold">
-              <summary><span>大权限与记录</span><em id="roomTrustSummary">—</em><span class="fold-arrow" aria-hidden="true">›</span></summary>
-              <div class="room-fold-body">
-                <div class="settings-row">
-                  <div>
-                    <b id="roomTrustTitle">它的大权限</b>
-                    <small id="roomTrustDesc">查天气、搜网页、读网页等默认能力直接用；大权限才会请你确认。</small>
-                  </div>
-                  <button type="button" class="ghost-btn" id="roomTrustBtn">查看 ›</button>
-                </div>
-              </div>
-            </details>
-
             <details class="card room-fold skills-card" id="roomSkillsFold">
               <summary><span id="roomSkillsTitle">它的本事</span><em id="roomSkillsSummary">默认能力直接用，不用授权</em><span class="fold-arrow" aria-hidden="true">›</span></summary>
               <div class="room-fold-body">
@@ -394,6 +381,15 @@
               </button>
               <button class="settings-row-btn" type="button" id="openNotifySettingsBtn">
                 <span class="settings-row-icon" aria-hidden="true">🔔</span><b>通知与提醒</b><span class="settings-row-chevron" aria-hidden="true">›</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-section-label">权限与安全</div>
+            <div class="settings-list">
+              <button class="settings-row-btn" type="button" id="openTrustSheetBtn">
+                <span class="settings-row-icon" aria-hidden="true">🔐</span><b>权限与记录</b><span class="settings-row-chevron" aria-hidden="true">›</span>
               </button>
             </div>
           </div>
@@ -669,12 +665,12 @@
         </div>
       </div>
 
-      <!-- 大权限与记录底部弹层 -->
+      <!-- 权限与记录底部弹层（设置入口） -->
       <div class="sheet-mask" id="trustMask" aria-hidden="true">
         <div class="sheet trust-sheet" role="dialog" aria-modal="true" aria-labelledby="trustSheetTitle">
           <div class="sheet-handle"></div>
           <div class="sheet-head">
-            <b id="trustSheetTitle">大权限与记录</b>
+            <b id="trustSheetTitle">权限与记录</b>
             <button type="button" class="close-btn" id="closeTrustSheetBtn" aria-label="关闭">✕</button>
           </div>
           <div id="trustContent"></div>

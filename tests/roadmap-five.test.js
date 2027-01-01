@@ -206,6 +206,7 @@ test('阶段3 默认能力与大权限：只读能力直接执行并记账，不
   assert.ok(calls.length >= 1, '默认能力应直接发起搜索');
   let snap = app.snapshot();
   assert.deepEqual(snap.trust.levels.map((l) => l.code), ['L0', 'L2']);
+  assert.equal(snap.trust.levels.find((l) => l.code === 'L2').label, '权限');
   assert.equal(snap.trust.pending.length, 0);
   assert.equal(snap.trust.grants.length, 0);
   assert.ok(snap.trust.defaultCapabilities.some((c) => c.action === 'web.search'));

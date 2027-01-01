@@ -66,8 +66,8 @@ test('启动回归：首屏 booting 隐藏占位页，state 渲染完成前不�
   const finishBody = sliceBetween(appJs, 'function finishOnboarding() {', 'function renderTabs() {');
   assert.ok(finishBody.indexOf('applySnapshot(res.state);') < finishBody.indexOf('showSessionAfterRender();'));
 
-  // 启动壳缓存升级到 v18（聊天内独立系统回复框）
-  assert.ok(swJs.includes("const CACHE_NAME = 'lianchong-v18';"));
+  // 启动壳缓存升级到 v19（权限与记录移到设置）
+  assert.ok(swJs.includes("const CACHE_NAME = 'lianchong-v19';"));
   assert.ok(!swJs.includes("const CACHE_NAME = 'ai-pet-social-v4';"));
 });
 

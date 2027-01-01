@@ -1077,7 +1077,7 @@
     }
     actions += '<button type="button" class="trust-deny" data-trust-id="' + esc(req.id) + '" data-trust-decision="deny">取消</button>';
     return '<div class="trust-card">' +
-      '<div class="trust-card-top"><span>🔐</span><b>' + esc(req.title || '大权限待确认') + '</b><span class="tag-soft">' + (isL2 ? '大权限' : esc(req.level || '需确认')) + '</span></div>' +
+      '<div class="trust-card-top"><span>🔐</span><b>' + esc(req.title || '权限待确认') + '</b><span class="tag-soft">' + (isL2 ? '权限' : esc(req.level || '需确认')) + '</span></div>' +
       '<small>' + esc(req.description || '这个动作需要你先确认') + '</small>' +
       (req.summary ? '<p class="hint" style="margin:5px 0 0">它想：' + esc(req.summary) + '</p>' : '') +
       (req.target && !compact ? '<p class="hint" style="margin:3px 0 0;word-break:break-word">对象：' + esc(String(req.target).slice(0, 100)) + '</p>' : '') +
@@ -1091,7 +1091,7 @@
     var pending = (state && state.trust && Array.isArray(state.trust.pending)) ? state.trust.pending : [];
     if (!pending.length) { box.innerHTML = ''; return; }
     var more = pending.length > 1
-      ? '<div class="trust-more-tip" data-go="room" role="button" tabindex="0">还有 ' + (pending.length - 1) + ' 个待确认动作，去房间处理 ›</div>'
+      ? '<div class="trust-more-tip" data-go="settings" role="button" tabindex="0">还有 ' + (pending.length - 1) + ' 个待确认动作，去设置处理 ›</div>'
       : '';
     box.innerHTML = pending.slice(0, 1).map(function (r) { return trustPendingCardHtml(r, true); }).join('') + more;
   }
@@ -1455,19 +1455,19 @@
     var pending = trust.pending || [];
     var grants = trust.grants || [];
     var audit = trust.audit || [];
-    var html = '<p class="life-sub">查天气、搜网页、读网页等默认能力直接使用，不需要授权；只有大权限才需要你确认。高风险操作暂不开放。</p>';
+    var html = '<p class="life-sub">查天气、搜网页、读网页等默认能力直接使用，不需要授权；涉及付款、对外发送、删除等权限时才需要你确认。高风险操作暂不开放。</p>';
     var areas = (trust.bigPermissionAreas || []);
     if (areas.length) {
       html += '<div class="trust-area-list">' + areas.map(function (a) {
         return '<span class="grant-chip trust-area-chip" title="' + esc(a.examples || '') + '">' + esc(a.label || '') + '</span>';
       }).join('') + '</div>';
     }
-    html += '<div class="trust-sheet-section"><div class="card-head"><span>等你确认的大权限</span><em>' + pending.length + ' 项</em></div>' +
-      (pending.length ? pending.map(function (r) { return trustPendingCardHtml(r, false); }).join('') : '<div class="life-empty">现在没有等你确认的大权限。</div>') + '</div>';
-    html += '<div class="trust-sheet-section"><div class="card-head"><span>已授权的大权限</span><em>' + grants.length + ' 项</em></div>' +
+    html += '<div class="trust-sheet-section"><div class="card-head"><span>待你确认</span><em>' + pending.length + ' 项</em></div>' +
+      (pending.length ? pending.map(function (r) { return trustPendingCardHtml(r, false); }).join('') : '<div class="life-empty">现在没有待你确认的权限。</div>') + '</div>';
+    html += '<div class="trust-sheet-section"><div class="card-head"><span>已授权</span><em>' + grants.length + ' 项</em></div>' +
       (grants.length ? '<div class="trust-grant-list">' + grants.map(function (g) {
         return '<span class="grant-chip">' + esc(g.title || g.action) + ' · ' + (g.scope === 'day' ? '今天' : '一直') + '<button type="button" data-revoke-grant="' + esc(g.id) + '">撤销</button></span>';
-      }).join('') + '</div><button type="button" class="space-action-btn danger" data-revoke-all style="margin-top:8px">撤销全部授权</button>' : '<div class="life-empty">还没有长期授权的大权限。</div>') + '</div>';
+      }).join('') + '</div><button type="button" class="space-action-btn danger" data-revoke-all style="margin-top:8px">撤销全部授权</button>' : '<div class="life-empty">还没有长期授权。</div>') + '</div>';
     html += '<div class="trust-sheet-section"><div class="card-head"><span>最近动作</span><em>' + audit.length + ' 条</em></div><div class="life-list">' +
       (audit.length ? audit.slice(0, 30).map(function (a) {
         return '<div class="audit-item"><i class="audit-dot ' + esc(a.status || 'success') + '"></i><div class="audit-main"><b>' + esc(a.title || a.action) + ' · ' + esc(trustStatusLabel(a.status)) + '</b><small>' + esc(a.summary || '') + (a.target ? ' · ' + esc(String(a.target).slice(0, 60)) : '') + ' · ' + esc(formatLifeTime(a.createdAt)) + '</small></div></div>';
@@ -1775,33 +1775,11 @@
         : '';
     }
 
-    // 大权限与记录统一收在「我的房间」入口
-    var trust = state.trust || {};
-    var trustPending = trust.pending || [];
-    var trustGrants = trust.grants || [];
-    var trustSummaryEl = $('#roomTrustSummary');
-    if (trustSummaryEl) {
-      trustSummaryEl.textContent = trustPending.length
-        ? (trustPending.length + ' 项大权限待确认')
-        : (trustGrants.length ? (trustGrants.length + ' 项已授权') : '默认能力直接用');
-    }
-    var trustTitleEl = $('#roomTrustTitle');
-    if (trustTitleEl) {
-      trustTitleEl.textContent = trustPending.length ? '大权限需要你拍板' : '它的大权限';
-    }
-    var trustDescEl = $('#roomTrustDesc');
-    if (trustDescEl) {
-      trustDescEl.textContent = trustPending.length
-        ? '它想做一个大权限动作，点进去允许本次或取消。'
-        : (trustGrants.length ? '已授权 ' + trustGrants.length + ' 项 · 点进去查看或撤销' : '查天气、搜网页、读网页等默认能力直接用；付款、对外发送、删除等大权限才会请你确认。');
-    }
     if (trustSheetOpen) renderTrustSheet();
 
-    // 待批准技能或待确认动作时自动展开对应折叠区
+    // 待批准技能时自动展开技能折叠区
     var skillsFold = $('#roomSkillsFold');
     if (skillsFold) skillsFold.open = pending.length > 0;
-    var trustFold = $('#roomTrustFold');
-    if (trustFold) trustFold.open = trustPending.length > 0;
 
     renderRoomLive();
   }
@@ -5410,7 +5388,7 @@
       var lifeAddBtn = target.closest('[data-life-add]');
       if (lifeAddBtn) { openLifeSheet(lifeAddBtn.getAttribute('data-life-add') || 'menu'); return; }
       if (target.closest('#openPrefsBtn')) { openLifeSheet('prefs'); return; }
-      if (target.closest('#roomTrustBtn')) { openTrustSheet(); return; }
+      if (target.closest('#openTrustSheetBtn')) { openTrustSheet(); return; }
       if (target.closest('#closeTrustSheetBtn') || target.id === 'trustMask') { closeTrustSheet(); return; }
       if (target.closest('#chatOrderBtn')) { openOrderSheet(); return; }
       if (target.closest('#closeOrderSheetBtn') || target.id === 'orderMask') { closeOrderSheet(); return; }
