@@ -4,7 +4,7 @@ import { requireText, sanitizeOneLine, stripUnsafeChars } from './moderation.js'
 import { looksLikePromptInjection } from './prompt-guard.js';
 
 /**
- * 「我的空间」：用户自己的目标、习惯、心情与共同回忆卡片。
+ * 「它的手账」：用户自己的目标、习惯、心情与共同回忆卡片。
  * 这些内容只属于主人和宠物，一对一可见，不会进入串门或房间快照。
  */
 export const SPACE_TYPES = ['goal', 'habit', 'mood', 'memory'];

@@ -529,7 +529,7 @@ export function parseReminderIntent(text, nowMs = Date.now()) {
   if (!prefix) return null;
   let body = (prefix[1] || '').trim();
   if (!body || /^(?:一下|吧|吗|呀|啊)?[？?。!！]*$/.test(body)) {
-    return { needsTime: true, text: '', message: '好呀，要我什么时候提醒你？可以这样说：「提醒我明天上午9点开会」，或者到「我的空间」里直接添加提醒。' };
+    return { needsTime: true, text: '', message: '好呀，要我什么时候提醒你？可以这样说：「提醒我明天上午9点开会」，或者到首页右上角「手账」里直接添加提醒。' };
   }
   const p = shanghaiParts(nowMs);
   let repeat = 'none';

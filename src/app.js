@@ -946,7 +946,7 @@ export function createApp(options = {}) {
           source: 'chat',
         }, { agentId: ownerAgentId, scope: 'system' });
         const label = spaceIntent.type === 'goal' ? '目标' : spaceIntent.type === 'habit' ? '习惯' : spaceIntent.type === 'mood' ? '心情' : '共同回忆';
-        return { reply: `好，我把这件事放进「我的空间」的${label}卡片里了，之后可以在那里继续更新。` };
+        return { reply: `好，我把这件事放进「它的手账」的${label}卡片里了，之后可以在那里继续更新。` };
       } catch (err) {
         return { reply: err && err.message ? err.message : '这张卡片没记下来，再试一次吧。' };
       }

@@ -153,10 +153,11 @@ html.native-app .web-download-entry { display: none !important; }
 .view::-webkit-scrollbar { display: none; }
 .view.active { display: block; animation: fadeUp 0.26s ease both; }
 
-/* 首页铺满剩余高度：聊天卡跟随视口伸展，底部只留出底栏间距，不留大片空白 */
+/* 首页铺满剩余高度：主页面留给聊天，顶部只保留紧凑宠物身份条 */
 .view[data-view="home"].active {
   display: flex;
   flex-direction: column;
+  padding: 8px 14px 0;
   padding-bottom: 92px;
 }
 .view[data-view="home"] > * { flex: none; }
@@ -166,31 +167,106 @@ html.native-app .web-download-entry { display: none !important; }
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  margin-top: 4px;
+  padding: 0 2px 10px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
 }
 .view[data-view="home"] .chat-list {
   flex: 1 1 0;
   min-height: 56px;
   max-height: none;
+  padding: 6px 2px 10px;
 }
+.view[data-view="home"] #homeTrustPending { flex: none; max-height: 42%; overflow-y: auto; scrollbar-width: none; }
+.view[data-view="home"] #homeTrustPending::-webkit-scrollbar { display: none; }
+.view[data-view="home"] .composer { flex: none; margin-top: 4px; }
 
-/* 移动端键盘弹出：收起宠物区、状态卡与底栏，把聊天卡和输入框留在键盘上方 */
+/* 移动端键盘弹出：收起顶部宠物身份条和敲门横幅，把聊天与输入框留在键盘上方 */
 html.keyboard-open .connbar { display: none !important; }
 html.keyboard-open .tabbar { display: none !important; }
 html.keyboard-open .view[data-view="home"].active {
   padding-bottom: calc(10px + var(--safe-bottom));
 }
-html.keyboard-open .view[data-view="home"] .pet-stage,
-html.keyboard-open .view[data-view="home"] .status-card,
+html.keyboard-open .view[data-view="home"] .home-top,
 html.keyboard-open .view[data-view="home"] .knock-banner {
   display: none !important;
 }
-html.keyboard-open .view[data-view="home"] .page-head { margin-bottom: 6px; }
 html.keyboard-open .view[data-view="home"] .chat-card {
   min-height: 0;
   margin-top: 0;
   padding-bottom: 10px;
 }
 html.keyboard-open .view[data-view="home"] .chat-list { min-height: 36px; }
+
+/* ===== 聊天首页顶部身份条 ===== */
+.home-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 6px;
+  flex: none;
+}
+.home-pet-card {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  font-family: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.home-pet-card:active { opacity: 0.78; }
+.home-avatar {
+  width: 46px;
+  height: 46px;
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 25px;
+  background: linear-gradient(135deg, #fff3ec, #ffe1d5);
+  border: 2px solid #fff;
+  box-shadow: 0 8px 18px rgba(226, 150, 150, 0.22);
+}
+.home-avatar.is-thinking { animation: petThink 0.9s ease-in-out infinite; }
+.home-avatar.is-speaking { animation: petSpeak 0.55s ease-in-out 3; }
+.home-pet-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.home-pet-name { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 16px; font-weight: 800; color: #2f273d; }
+.home-pet-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-pet-name .tag-soft { margin-left: 0; flex: none; font-size: 10px; padding: 3px 7px; }
+.home-pet-status { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 11.5px; color: var(--sub); }
+.home-pet-status .pulse { width: 7px; height: 7px; }
+.home-pet-status #homeStatusLine { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-space-btn {
+  border: 1px solid rgba(255,255,255,0.95);
+  background: rgba(255,255,255,0.78);
+  color: #6f5c86;
+  border-radius: 999px;
+  padding: 6px 9px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(120, 90, 140, 0.08);
+}
+.trust-more-tip {
+  text-align: center;
+  font-size: 11px;
+  color: #8d79b8;
+  font-weight: 700;
+  padding: 5px 4px 1px;
+  cursor: pointer;
+}
 
 .page-head {
   display: flex;
@@ -1847,4 +1923,135 @@ html.inapp-browser .install-inapp-tip { display: block; }
 .grant-chip button { border: 0; background: none; color: #c65f5f; font-size: 11px; cursor: pointer; padding: 0; }
 .settings-card .ob-input { margin-bottom: 8px; }
 .settings-card .ob-label { display: block; margin-top: 6px; margin-bottom: 3px; }
-@media (prefers-reduced-motion: reduce) { .pet-wrap, .pet-glow, .pet-bubble, .pet-emoji { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .pet-wrap, .pet-glow, .pet-bubble, .pet-emoji, .home-avatar { animation: none !important; } }
+
+/* ================= 聊天优先 UI：手账 / 设置分组 / 状态与授权弹层 ================= */
+.life-head { align-items: center; }
+.life-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  margin: 0 2px 12px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 6px 16px rgba(120, 90, 140, 0.08);
+}
+.life-tab {
+  flex: 1;
+  border: 0;
+  border-radius: 99px;
+  padding: 9px 6px;
+  background: transparent;
+  color: #8b7f9c;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 750;
+  cursor: pointer;
+}
+.life-tab.active {
+  background: linear-gradient(135deg, #ffe3d8, #e8ddff);
+  color: #3a3050;
+  box-shadow: 0 4px 12px rgba(120, 90, 140, 0.1);
+}
+.life-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 2px 4px 8px;
+}
+.life-summary-row b { display: block; font-size: 13.5px; color: #3a3050; }
+.life-summary-row small { display: block; margin-top: 3px; font-size: 11px; color: #9a8fae; line-height: 1.45; }
+.life-plus-btn, .life-mini-add, .life-mini-btn {
+  flex: none;
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.82);
+  color: #6f5c86;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 750;
+  padding: 6px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(120, 90, 140, 0.08);
+}
+.life-plus-btn { background: linear-gradient(135deg, #ffe3d8, #e8ddff); color: #4c3b68; }
+.life-head-actions { display: flex; align-items: center; justify-content: flex-end; gap: 5px; flex-wrap: wrap; }
+.life-head-actions em { font-style: normal; font-size: 10.5px; color: #a79bb5; font-weight: 500; margin-right: 1px; }
+.life-add-list { display: flex; flex-direction: column; gap: 8px; }
+.life-add-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.78);
+  padding: 11px 12px;
+  font-family: inherit;
+  color: var(--ink);
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(120, 90, 140, 0.06);
+}
+.life-add-ico { width: 32px; height: 32px; border-radius: 11px; display: grid; place-items: center; background: linear-gradient(135deg, #ffe7db, #e9deff); font-size: 16px; flex: none; }
+.life-add-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.life-add-main b { font-size: 13px; }
+.life-add-main small { font-size: 11px; color: #9a8fae; line-height: 1.4; }
+.life-sheet-tip { margin: 12px 2px 0; font-size: 11px; color: #9a8fae; line-height: 1.55; }
+.life-sheet .ob-label, .settings-sheet .ob-label { margin: 10px 2px 5px; }
+.life-sheet .ob-input, .settings-sheet .ob-input { font-size: 14px; padding: 11px 12px; border-radius: 14px; box-shadow: 0 4px 12px rgba(120, 90, 140, 0.08); }
+.life-form-actions { display: flex; gap: 8px; margin-top: 12px; }
+.life-form-actions .primary-btn { flex: 1; padding: 12px 14px; border-radius: 16px; font-size: 13.5px; }
+
+.settings-sheet .ob-avatars { margin: 4px 0 8px; }
+.settings-sheet .settings-btn { margin-top: 10px; }
+.pet-status-sheet .sheet-head b { font-size: 15px; }
+.pet-status-body { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 4px 2px 2px; }
+.pet-status-avatar { width: 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; font-size: 38px; background: linear-gradient(135deg, #fff3ec, #e8ddff); border: 2px solid #fff; box-shadow: 0 10px 22px rgba(160, 130, 200, 0.18); }
+.pet-status-sub { margin: 0; font-size: 13px; color: #625270; line-height: 1.6; }
+.pet-status-body .primary-btn { width: 100%; margin-top: 4px; }
+
+.settings-group .card-head { margin-bottom: 2px; }
+.settings-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--soft-line);
+  background: transparent;
+  padding: 10px 2px;
+  text-align: left;
+  font-family: inherit;
+  color: var(--ink);
+  cursor: pointer;
+}
+.settings-group .settings-row + .settings-row,
+.settings-group .settings-row + .settings-entry,
+.settings-group .settings-entry + .settings-row,
+.settings-group .settings-entry + .settings-entry { border-top: 1px solid var(--soft-line); padding-top: 10px; margin-top: 2px; }
+.settings-entry-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.settings-entry-main b { font-size: 13.5px; color: #3a3050; }
+.settings-entry-main small { font-size: 11px; color: #9a8fae; line-height: 1.5; overflow-wrap: anywhere; }
+.settings-entry-arrow { flex: none; font-size: 11.5px; font-weight: 700; color: #8d79b8; white-space: nowrap; }
+.settings-entry-text { display: block; font-size: 13.5px; font-weight: 700; color: #3a3050; }
+.settings-entry-text .settings-entry-arrow { float: right; margin-left: 8px; }
+.settings-entry-text small { display: block; margin-top: 3px; font-size: 11px; font-weight: 400; color: #9a8fae; line-height: 1.5; }
+.settings-version { display: inline-block; margin-left: 4px; font-size: 10.5px; font-weight: 600; color: #9a8fae; }
+.settings-inline-btn { flex: none; padding: 8px 11px; border-radius: 12px; font-size: 12px; }
+.settings-group .settings-btn { margin-top: 6px; }
+.settings-group .settings-row .ghost-btn,
+.settings-group .settings-row .switch-btn { flex: none; white-space: nowrap; }
+.settings-group .settings-row .ghost-btn { padding: 8px 10px; border-radius: 12px; font-size: 12px; box-shadow: none; }
+
+.trust-entry-card .settings-row { align-items: center; }
+.trust-entry-card .ghost-btn { flex: none; padding: 8px 11px; border-radius: 12px; font-size: 12px; }
+.trust-sheet { max-height: 88%; }
+.trust-sheet-section { margin-top: 14px; }
+.trust-sheet-section:first-of-type { margin-top: 0; }
+.trust-sheet-section .card-head { margin-bottom: 2px; }
+.trust-grant-list { display: flex; flex-wrap: wrap; gap: 2px 0; }
