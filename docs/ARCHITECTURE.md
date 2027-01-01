@@ -11,7 +11,7 @@
 | a16z AI Town | 追加式事件日志、共享状态、可回放 | 自写 `EventJournal` + SSE 直播 + 前端回放 |
 | A2A Protocol | Agent Card 身份名片、Agent 间通信 | 自写 `agentCard()` 数据结构，后续暴露 `/.well-known/agent-card.json` |
 | MCP | 工具通过标准协议接入、按需授权 | 自写 `SkillService` 技能目录、风险分级、申请/批准/安装流程；真实 MCP 适配器留作下一步 |
-| Mem0 / Graphiti | 个人记忆、关系记忆、房间记忆分层 | 自写 `memory.js`（JSON + 轻量相关度），后续可换向量库 |
+| Mem0 / Graphiti | 个人记忆、关系记忆、房间记忆分层 | 自写 `memory.js`（分层 JSON + 重要度/衰减/摘要归档 + 混合检索；云端用 Workers AI `@cf/baai/bge-m3` + D1 `memory_vectors`） |
 | otter-agent | 信任圈 / 准入边界 | 自写房间 `admission`: `open` / `knock` / `closed` |
 
 ## 2. 目录结构
@@ -160,7 +160,7 @@ node src/server.js
 
 - **存储**：`data/state.json`（整份状态原子写入）。后续可换 SQLite/Postgres，只需替换 `JsonStore` 与 `app.js` 的读写。
 - **房间搜索**：`RoomRegistry.search()` 目前是标签+二字词打分；接口不变即可替换为 embedding + pgvector/Qdrant。
-- **记忆检索**：`memory.js` 的 `relevantMemories()` 可替换为向量检索或 Mem0/Graphiti。
+- **记忆检索**：`memory.js` 的 `relevantMemories()` 已完成混合检索（语义 + 关键词 + 重要度 + 新近度）；线上语义向量存 D1 `memory_vectors`，未配置 `EMBEDDING_MODEL` 时自动回退关键词混合检索。关系记忆与个人记忆均有预算上限，旧记忆先摘要归档再裁剪。
 - **工具执行**：`SkillService.execute()` 已接真实只读能力：查天气走 Open-Meteo（地理编码 + 当前/两日预报），网页搜索解析 Bing 公开网页搜索结果，读取网页抓取公开正文并做基础提取；高风险账号类技能内测期未开放。
 - **实时通道**：SSE 足够 MVP；多实例/高并发时可换 WebSocket + NATS/Redis。
 
@@ -168,5 +168,5 @@ node src/server.js
 
 - 没有复制任何开源项目代码、logo、角色资产或文案。
 - 没有接入 MCP、真实浏览器登录、真实账号操作；登录抖音、发送消息等高风险技能内测期不开放。
-- 尚未做第三方 MCP 生态、向量检索引擎、语音、Live2D/3D 形象。
+- 尚未做第三方 MCP 生态、Live2D/3D 形象；记忆语义检索与语音输入/朗读已有基础实现。
 - 房间搜索不是向量检索，是轻量关键词/标签匹配。
