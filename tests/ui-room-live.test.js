@@ -27,6 +27,7 @@ test('房间页默认停在“我的房间”，直播台是房内第二个页�
   assert.match(room, /class="room-pane" data-room-pane="live"[^>]*hidden/);
   assert.ok(room.includes('id="roomLiveEntry"'), '我的房间里保留直播台入口卡');
   assert.ok(room.includes('id="roomLiveHistory"'));
+  assert.ok(room.includes('id="roomLiveHistoryCard"'));
   assert.ok(room.includes('id="roomLiveNow"'));
   assert.ok(room.includes('id="watchFeed"'));
   assert.ok(room.includes('id="watchPauseBtn"'));
@@ -69,6 +70,20 @@ test('回放按房间摘要切出对应会话片段，回看历史时不混入�
   assert.match(js, /data-again-name="/);
   assert.match(js, /data-again-owner="/);
   assert.match(js, /againRoomId = again\.getAttribute\('data-again-room'\) \|\| activeRoomId;/);
+});
+
+test('直播台布局：回放舞台在上，串门记录在下，点记录跳回上方回放', () => {
+  const live = sliceBetween(html, 'id="roomLivePane"', 'data-view="friends"');
+  const stageIdx = live.indexOf('id="roomWatchPanel"');
+  const historyIdx = live.indexOf('id="roomLiveHistoryCard"');
+  assert.ok(stageIdx >= 0 && historyIdx >= 0 && stageIdx < historyIdx, '回放舞台必须排在串门记录之前');
+  assert.ok(live.includes('点一条记录，回到上面看这场串门回放'), '串门记录区应说明点击会回到上方看回放');
+  assert.ok(live.includes('点下面的串门记录'), '无回放时的提示应与记录位于下方的新布局一致');
+  assert.match(js, /function scrollWatchStageToTop\(\)/);
+  assert.match(js, /var historyBtn = target\.closest\('\[data-watch-history\]'\);\s*if \(historyBtn\) \{[\s\S]*?renderRoomLive\(\);\s*scrollWatchStageToTop\(\);\s*scrollFeedToBottom\(\);/);
+  assert.match(js, /if \(live && watchReplay\) \{[\s\S]*?data-watch-live="1"[\s\S]*?点这里回到直播/);
+  assert.match(css, /#roomLiveNow:not\(:empty\)\s*\{\s*margin-top:\s*12px;\s*\}/);
+  assert.match(css, /\.live-history-tip\s*\{/);
 });
 
 test('房间折叠区与直播台样式：页签隐藏逻辑、直播入口、历史列表、回放舞台', () => {

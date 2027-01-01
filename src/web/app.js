@@ -2120,7 +2120,7 @@
       badge.textContent = '○ 待选择';
       badge.classList.add('idle');
       if (modeLabel) modeLabel.textContent = '串门直播';
-      if (hint) hint.textContent = '从上面的串门记录里选一场，看看它当时聊了什么';
+      if (hint) hint.textContent = '点下面的串门记录，选一场看看它当时聊了什么';
       if (actions) actions.hidden = true;
       var recall0 = $('#recallBtn');
       var finish0 = $('#finishBtn');
@@ -2336,7 +2336,7 @@
 
     var summaryEl = $('#roomLiveSummary');
     if (summaryEl) {
-      summaryEl.textContent = live ? '● 正在直播' : (history.length ? history.length + ' 场串门记录' : '暂无记录');
+      summaryEl.textContent = live ? ('● 直播中' + (history.length ? ' · ' + history.length + ' 场记录' : '')) : (history.length ? history.length + ' 场串门记录' : '暂无记录');
       summaryEl.classList.toggle('live-now', !!live);
     }
     var entryHint = $('#roomLiveEntryHint');
@@ -2352,19 +2352,18 @@
 
     var nowEl = $('#roomLiveNow');
     if (nowEl) {
-      if (live) {
+      // 正在看历史回放时，顶部保留一条回到直播的入口；默认看直播时舞台本身就是直播，不重复提示
+      if (live && watchReplay) {
         nowEl.innerHTML = '<button type="button" class="live-now-card" data-watch-live="1">' +
           '<span class="live-now-pulse"></span>' +
           '<span class="live-now-main"><b>正在直播：' + esc(live.name) + '</b>' +
-          '<small>' + esc(ownerName) + ' 正在和 ' + esc(live.ownerName || '朋友') + ' 聊天，点这里旁观</small></span>' +
-          '<span class="live-now-go">旁听 ›</span></button>';
+          '<small>' + esc(ownerName) + ' 正在和 ' + esc(live.ownerName || '朋友') + ' 聊天，点这里回到直播</small></span>' +
+          '<span class="live-now-go">看直播 ›</span></button>';
       } else {
         nowEl.innerHTML = '';
       }
     }
 
-    var countEl = $('#roomLiveHistoryCount');
-    if (countEl) countEl.textContent = history.length ? (history.length + ' 场') : '';
     var historyEl = $('#roomLiveHistory');
     if (historyEl) {
       if (!history.length) {
@@ -2411,6 +2410,19 @@
     var el = typingElement(name || '');
     feed.appendChild(el);
     scrollFeedToBottom();
+  }
+
+  function scrollWatchStageToTop() {
+    var view = $('.view[data-view="room"]');
+    var pane = $('#roomLivePane');
+    var stage = $('#roomWatchPanel');
+    if (!view || !pane || !stage || pane.hidden) return;
+    var top = view.scrollTop + pane.getBoundingClientRect().top - view.getBoundingClientRect().top - 8;
+    top = Math.max(0, top);
+    if (typeof view.scrollTo === 'function') {
+      try { view.scrollTo({ top: top, behavior: 'smooth' }); return; } catch (e) {}
+    }
+    view.scrollTop = top;
   }
 
   function scrollFeedToBottom() {
@@ -4624,6 +4636,7 @@
         watchShowLive = true;
         watchReplay = null;
         renderRoomLive();
+        scrollWatchStageToTop();
         scrollFeedToBottom();
         return;
       }
@@ -4635,6 +4648,7 @@
           watchReplay = hItem;
           watchShowLive = false;
           renderRoomLive();
+          scrollWatchStageToTop();
           scrollFeedToBottom();
         }
         return;

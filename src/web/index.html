@@ -305,14 +305,9 @@
             </details>
           </div>
 
-          <!-- 房间内的直播台页签：直播 + 串门记录 + 回放 -->
+          <!-- 房间内的直播台页签：上面看直播/回放，下面翻串门记录 -->
           <div class="room-pane" data-room-pane="live" id="roomLivePane" hidden>
-            <div class="card live-hub-card">
-              <div class="card-head"><span>串门直播台</span><em id="roomLiveSummary">—</em></div>
-              <div id="roomLiveNow"></div>
-              <div class="live-history-head"><b>串门记录</b><em id="roomLiveHistoryCount"></em></div>
-              <div id="roomLiveHistory" class="live-history"></div>
-            </div>
+            <div id="roomLiveNow"></div>
 
             <div class="card watch-stage" id="roomWatchPanel">
               <div class="watch-stage-head">
@@ -322,7 +317,7 @@
                 </div>
                 <span class="live-badge idle" id="watchLiveBadge">○ 待选择</span>
               </div>
-              <div class="watch-hint" id="watchHint">从上面的串门记录里选一场，看看它当时聊了什么</div>
+              <div class="watch-hint" id="watchHint">点下面的串门记录，选一场看看它当时聊了什么</div>
               <div class="watch-empty" id="watchEmpty" hidden></div>
               <div class="watch-feed" id="watchFeed"></div>
               <div class="watch-actions" id="watchActions">
@@ -331,6 +326,12 @@
                 <button class="watch-btn" id="finishBtn">🌙 收尾并总结</button>
               </div>
               <div class="summary" id="watchSummary" hidden></div>
+            </div>
+
+            <div class="card live-hub-card" id="roomLiveHistoryCard">
+              <div class="card-head"><span>串门记录</span><em id="roomLiveSummary">—</em></div>
+              <p class="live-history-tip">点一条记录，回到上面看这场串门回放</p>
+              <div id="roomLiveHistory" class="live-history"></div>
             </div>
           </div>
         </section>

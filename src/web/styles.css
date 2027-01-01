@@ -2154,11 +2154,14 @@ html.inapp-browser .install-inapp-tip { display: block; }
 .room-fold-body .settings-row { padding-top: 0; }
 .room-fold-body .settings-row + .settings-row { border-top: 1px solid var(--soft-line); margin-top: 8px; padding-top: 8px; }
 
-/* 直播台 */
-.live-hub-card { margin-bottom: 12px; }
+/* 直播台：上方舞台优先展示串门交互过程，下方列表用于切换历史回放 */
+#roomLiveNow:not(:empty) { margin-top: 12px; }
+.live-hub-card { margin-top: 12px; }
+.live-hub-card .card-head { margin-bottom: 2px; }
 .live-hub-card .card-head em.live-now { color: #2f8c69; font-weight: 700; }
+.live-history-tip { margin: 0 0 9px; font-size: 11px; color: #9a8fae; line-height: 1.45; }
 .live-now-card {
-  display: flex; align-items: center; gap: 10px; width: 100%; margin-bottom: 4px; padding: 11px 12px;
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 12px;
   border: 1px solid #d7f0e4; border-radius: 16px; background: #edfbf4; text-align: left;
   font-family: inherit; color: #22523f; cursor: pointer;
 }
