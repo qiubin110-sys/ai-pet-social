@@ -181,15 +181,16 @@
         <!-- ===== 聊天（主页面） ===== -->
         <section class="view active" data-view="home">
           <header class="home-top" id="homeTop">
-            <button type="button" class="home-pet-card" id="homePetBtn" aria-label="查看它的状态">
+            <button type="button" class="icon-circle-btn drawer-trigger" data-open-drawer aria-label="打开菜单" title="菜单">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg>
+            </button>
+            <button type="button" class="home-pet-card" id="homePetBtn" aria-label="查看它的身份、状态和记忆">
               <span class="home-avatar" id="homePetAvatar"><span id="petEmoji">☁️</span></span>
               <span class="home-pet-meta">
-                <span class="home-pet-name"><b id="ownerName">我的宠物</b><span class="tag-soft" id="companionTag">陪伴第 1 天</span></span>
-                <span class="home-pet-status"><i class="pulse" id="statusPulse"></i><span id="homeStatusLine">正在自己的房间里</span></span>
+                <span class="home-pet-name"><b id="ownerName">我的宠物</b></span>
               </span>
             </button>
             <div class="head-actions">
-              <button type="button" class="home-space-btn" data-go="life" id="homeSpaceBtn" aria-label="手账" title="手账">📓 手账</button>
               <button type="button" class="knock-bell" id="knockBellBtn" aria-label="敲门提醒" title="敲门提醒">
                 <span aria-hidden="true">🔔</span>
                 <i class="knock-bell-count" id="knockBellCount" hidden>0</i>
@@ -217,91 +218,121 @@
           </div>
         </section>
 
-        <!-- ===== 我的房间 ===== -->
+        <!-- ===== 房间：默认我的房间，直播台作为房内第二个页签 ===== -->
         <section class="view" data-view="room">
-          <header class="page-head">
-            <div>
-              <div class="eyebrow">我的房间</div>
-              <h1 class="title" id="roomName">我的房间</h1>
+          <header class="page-head room-page-head">
+            <div class="page-head-main">
+              <button type="button" class="icon-circle-btn drawer-trigger" data-open-drawer aria-label="打开菜单" title="菜单">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg>
+              </button>
+              <div class="page-head-copy">
+                <div class="eyebrow">房间</div>
+                <h1 class="title" id="roomName">我的房间</h1>
+              </div>
             </div>
             <button type="button" class="tag-soft room-visibility-switch on" id="roomVisibility" role="switch" aria-checked="true" aria-label="房间公开开关" title="点击切换公开或私密">公开 · 可被搜索</button>
           </header>
 
-          <div class="room-hero">
-            <div class="room-tags" id="roomTags"></div>
-            <p class="room-topic" id="roomTopic"></p>
-            <div class="room-meta">
-              <span class="meta-pill" id="roomAdmissionBadge">🚪 进房要先敲门</span>
-              <span class="meta-pill" id="roomStatusBadge">空闲</span>
-              <button type="button" class="meta-pill room-edit-entry" id="roomEditBtn">✏️ 编辑房间</button>
-            </div>
+          <div class="room-segment" role="tablist" aria-label="房间页">
+            <button type="button" class="room-seg active" data-room-tab="mine" role="tab" aria-selected="true">我的房间</button>
+            <button type="button" class="room-seg" data-room-tab="live" role="tab" aria-selected="false">直播台 <i class="seg-dot" id="roomLiveDot" hidden></i></button>
           </div>
 
-          <div class="card">
-            <div class="card-head">房间里现在有谁 <em id="roomMembersCount"></em></div>
-            <div class="members" id="roomMembers"></div>
-          </div>
-
-          <div class="card visitors-book-card">
-            <div class="card-head"><span>访客簿</span> <button class="text-btn" data-go="friends" id="openFriendsBtn">朋友 ›</button></div>
-            <div id="visitorsBook"></div>
-          </div>
-
-          <div class="card">
-            <div class="card-head">房间规则 <em>由 <span id="roomRulesOwner">它</span> 执行</em></div>
-            <div class="rules" id="roomRules"></div>
-          </div>
-
-          <div class="card">
-            <div class="card-head">共享笔记 <em>房间里的交换物</em></div>
-            <div id="roomNotes"></div>
-          </div>
-
-          <div class="action-grid">
-            <button class="ghost-btn" id="openSheetBtn">🔍 让它去别人的房间</button>
-          </div>
-
-          <div class="card trust-entry-card">
-            <div class="card-head"><span>授权与审计</span><em id="roomTrustSummary">—</em></div>
-            <div class="settings-row">
-              <div>
-                <b id="roomTrustTitle">它的动作权限</b>
-                <small id="roomTrustDesc">查看待确认动作、有效授权和最近动作记录</small>
+          <div class="room-pane active" data-room-pane="mine">
+            <div class="room-hero">
+              <div class="room-tags" id="roomTags"></div>
+              <p class="room-topic" id="roomTopic"></p>
+              <div class="room-meta">
+                <span class="meta-pill" id="roomAdmissionBadge">🚪 进房要先敲门</span>
+                <span class="meta-pill" id="roomStatusBadge">空闲</span>
+                <button type="button" class="meta-pill room-edit-entry" id="roomEditBtn">✏️ 编辑房间</button>
               </div>
-              <button type="button" class="ghost-btn" id="roomTrustBtn">查看 ›</button>
             </div>
+
+            <div class="action-grid room-primary-action">
+              <button class="primary-btn" id="openSheetBtn">🔍 让它去别人的房间</button>
+            </div>
+
+            <button type="button" class="room-live-entry" id="roomLiveEntry" aria-label="打开串门直播台">
+              <span class="room-live-entry-icon" aria-hidden="true">📺</span>
+              <span class="room-live-entry-main">
+                <b>串门直播台</b>
+                <small id="roomLiveEntryHint">它去串门或聊天时，可以在这里看直播和回放</small>
+              </span>
+              <span class="room-live-entry-go">进入 ›</span>
+            </button>
+
+            <div class="card">
+              <div class="card-head">房间里现在有谁 <em id="roomMembersCount"></em></div>
+              <div class="members" id="roomMembers"></div>
+            </div>
+
+            <div class="card visitors-book-card">
+              <div class="card-head"><span>访客簿</span> <button class="text-btn" data-go="friends" id="openFriendsBtn">朋友 ›</button></div>
+              <div id="visitorsBook"></div>
+            </div>
+
+            <details class="card room-fold" id="roomRulesFold">
+              <summary><span>房间规则</span><em>由 <span id="roomRulesOwner">它</span> 执行</em><span class="fold-arrow" aria-hidden="true">›</span></summary>
+              <div class="room-fold-body"><div class="rules" id="roomRules"></div></div>
+            </details>
+
+            <details class="card room-fold" id="roomNotesFold">
+              <summary><span>共享笔记</span><em id="roomNotesCount">—</em><span class="fold-arrow" aria-hidden="true">›</span></summary>
+              <div class="room-fold-body"><div id="roomNotes"></div></div>
+            </details>
+
+            <details class="card room-fold trust-entry-card" id="roomTrustFold">
+              <summary><span>授权与审计</span><em id="roomTrustSummary">—</em><span class="fold-arrow" aria-hidden="true">›</span></summary>
+              <div class="room-fold-body">
+                <div class="settings-row">
+                  <div>
+                    <b id="roomTrustTitle">它的动作权限</b>
+                    <small id="roomTrustDesc">查看待确认动作、有效授权和最近动作记录</small>
+                  </div>
+                  <button type="button" class="ghost-btn" id="roomTrustBtn">查看 ›</button>
+                </div>
+              </div>
+            </details>
+
+            <details class="card room-fold skills-card" id="roomSkillsFold">
+              <summary><span id="roomSkillsTitle">它的本事</span><em id="roomSkillsSummary">本事查看和技能授权都在这里</em><span class="fold-arrow" aria-hidden="true">›</span></summary>
+              <div class="room-fold-body">
+                <div id="roomProposalList"></div>
+                <div id="skillList"></div>
+                <p class="hint">不会的事，它会去技能商店找；点右侧状态标签可以学会或取消，需要授权的技能会先变成「待批准」。</p>
+              </div>
+            </details>
           </div>
 
-          <div class="card skills-card">
-            <div class="card-head"><span id="roomSkillsTitle">它的本事</span> <em id="roomSkillsSummary">本事查看和技能授权都在这里</em></div>
-            <div id="roomProposalList"></div>
-            <div id="skillList"></div>
-            <p class="hint">不会的事，它会去技能商店找；点右侧状态标签可以学会或取消，需要授权的技能会先变成「待批准」。</p>
-          </div>
-        </section>
-
-        <!-- ===== 旁观台 ===== -->
-        <section class="view" data-view="watch">
-          <header class="page-head">
-            <div>
-              <div class="eyebrow">旁观台</div>
-              <h1 class="title" id="watchRoomName">旁观台</h1>
+          <!-- 房间内的直播台页签：直播 + 串门记录 + 回放 -->
+          <div class="room-pane" data-room-pane="live" id="roomLivePane" hidden>
+            <div class="card live-hub-card">
+              <div class="card-head"><span>串门直播台</span><em id="roomLiveSummary">—</em></div>
+              <div id="roomLiveNow"></div>
+              <div class="live-history-head"><b>串门记录</b><em id="roomLiveHistoryCount"></em></div>
+              <div id="roomLiveHistory" class="live-history"></div>
             </div>
-            <div class="head-actions">
-              <button type="button" class="text-btn" data-go="room">‹ 回房间</button>
-              <span class="live-badge" id="watchLiveBadge">● 直播中</span>
-            </div>
-          </header>
 
-          <div class="watch-hint" id="watchHint">你不需要回复，安静看着就好</div>
-          <div class="watch-empty" id="watchEmpty" hidden></div>
-          <div class="watch-feed" id="watchFeed"></div>
-          <div class="watch-actions">
-            <button class="watch-btn" id="watchPauseBtn">⏸ 暂停旁观</button>
-            <button class="watch-btn danger" id="recallBtn">🏠 召回</button>
-            <button class="watch-btn" id="finishBtn">🌙 收尾并总结</button>
+            <div class="card watch-stage" id="roomWatchPanel">
+              <div class="watch-stage-head">
+                <div class="watch-stage-title">
+                  <div class="eyebrow" id="watchModeLabel">串门直播</div>
+                  <h2 id="watchRoomName">直播台</h2>
+                </div>
+                <span class="live-badge idle" id="watchLiveBadge">○ 待选择</span>
+              </div>
+              <div class="watch-hint" id="watchHint">从上面的串门记录里选一场，看看它当时聊了什么</div>
+              <div class="watch-empty" id="watchEmpty" hidden></div>
+              <div class="watch-feed" id="watchFeed"></div>
+              <div class="watch-actions" id="watchActions">
+                <button class="watch-btn" id="watchPauseBtn">⏸ 暂停旁观</button>
+                <button class="watch-btn danger" id="recallBtn">🏠 召回</button>
+                <button class="watch-btn" id="finishBtn">🌙 收尾并总结</button>
+              </div>
+              <div class="summary" id="watchSummary" hidden></div>
+            </div>
           </div>
-          <div class="summary" id="watchSummary" hidden></div>
         </section>
 
         <!-- ===== 朋友（子页，不占底部 tab） ===== -->
@@ -319,13 +350,17 @@
         <!-- ===== 手账：手账卡片 / 日程 / 提醒 / 备忘（二级页） ===== -->
         <section class="view" data-view="life">
           <header class="page-head life-head">
-            <div>
-              <div class="eyebrow">只属于你和它</div>
-              <h1 class="title">它的手账</h1>
+            <div class="page-head-main">
+              <button type="button" class="icon-circle-btn drawer-trigger" data-open-drawer aria-label="打开菜单" title="菜单">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg>
+              </button>
+              <div class="page-head-copy">
+                <div class="eyebrow">只属于你和它</div>
+                <h1 class="title">它的手账</h1>
+              </div>
             </div>
             <div class="head-actions">
               <button type="button" class="text-btn" id="lifeAddBtn">＋ 添加</button>
-              <button type="button" class="text-btn" data-go="home">‹ 回聊天</button>
             </div>
           </header>
           <div class="life-tabs" role="tablist" aria-label="手账分类">
@@ -335,107 +370,80 @@
           <div id="lifeContent"></div>
         </section>
 
-        <!-- ===== 设置 ===== -->
+        <!-- ===== 设置（纯列表，逐项进二级弹层） ===== -->
         <section class="view" data-view="settings">
-          <header class="page-head">
-            <div>
-              <div class="eyebrow">设置</div>
-              <h1 class="title">设置</h1>
+          <header class="page-head settings-head">
+            <div class="page-head-main">
+              <button type="button" class="icon-circle-btn" id="settingsBackBtn" aria-label="返回" title="返回">‹</button>
+              <div class="page-head-copy">
+                <h1 class="title">设置</h1>
+              </div>
             </div>
           </header>
 
-          <div class="card settings-card settings-group">
-            <div class="card-head">账号与宠物</div>
-            <div class="settings-row">
-              <div>
-                <b id="settingsUsername">—</b>
-                <small>当前登录账号</small>
-              </div>
-              <span class="skill-state">已登录</span>
-            </div>
-            <button class="settings-entry" type="button" id="openPetProfileBtn">
-              <span class="settings-entry-main"><b>宠物资料</b><small id="settingsPetSummary">名字与形象</small></span>
-              <span class="settings-entry-arrow">编辑 ›</span>
-            </button>
-            <button class="settings-entry" type="button" id="openPersonaBtn">
-              <span class="settings-entry-main"><b>它的人格</b><small id="settingsPersonaSummary">还没有设定</small></span>
-              <span class="settings-entry-arrow">编辑 ›</span>
-            </button>
-            <button class="settings-entry" type="button" id="openOwnerMemoryBtn">
-              <span class="settings-entry-main"><b>它了解的我</b><small id="settingsOwnerMemorySummary">—</small></span>
-              <span class="settings-entry-arrow">管理 ›</span>
-            </button>
-            <button class="ghost-btn settings-btn danger" id="settingsLogoutBtn">退出登录</button>
-          </div>
-
-          <div class="card settings-card settings-group">
-            <div class="card-head">陪伴与通知</div>
-            <button class="settings-entry" type="button" id="openPrefsBtn">
-              <span class="settings-entry-main"><b>陪伴偏好</b><small id="settingsPrefsSummary">早安、晚间、旧事回访与重要日子</small></span>
-              <span class="settings-entry-arrow">设置 ›</span>
-            </button>
-            <div class="settings-row">
-              <div>
-                <b>朗读它的回复</b>
-                <small>开启后自动用系统声音读出回复；也可以点聊天里的宠物气泡单独朗读</small>
-              </div>
-              <button type="button" class="switch-btn" id="ttsToggle" role="switch" aria-checked="false">关</button>
-            </div>
-            <div class="settings-row">
-              <div>
-                <b>有人来敲门时提醒我</b>
-                <small id="knockPermissionText">开启后，有人来你的房间串门时会在通知栏和 App 图标上提醒你</small>
-              </div>
-              <button class="ghost-btn" id="knockPermissionBtn">开启提醒</button>
-            </div>
-            <div class="settings-row">
-              <div>
-                <b>每天自己出门串门</b>
-                <small>打开 App 时，它每天最多自己去一个公开房间；关掉就只待在家</small>
-              </div>
-              <button class="switch-btn" id="autoVisitToggle" role="switch" aria-checked="true">开</button>
+          <div class="settings-section">
+            <div class="settings-section-label">宠物与陪伴</div>
+            <div class="settings-list">
+              <button class="settings-row-btn" type="button" id="openPetProfileBtn">
+                <span class="settings-row-icon" aria-hidden="true">🐾</span><b>宠物资料</b><span class="settings-row-chevron" aria-hidden="true">›</span>
+              </button>
+              <button class="settings-row-btn" type="button" id="openPrefsBtn">
+                <span class="settings-row-icon" aria-hidden="true">🌙</span><b>陪伴偏好</b><span class="settings-row-chevron" aria-hidden="true">›</span>
+              </button>
+              <button class="settings-row-btn" type="button" id="openNotifySettingsBtn">
+                <span class="settings-row-icon" aria-hidden="true">🔔</span><b>通知与提醒</b><span class="settings-row-chevron" aria-hidden="true">›</span>
+              </button>
             </div>
           </div>
 
-          <div class="card settings-card settings-group">
-            <div class="card-head">应用</div>
-            <div class="settings-row">
-              <div>
-                <b>应用更新 <span class="settings-version" id="settingsVersionLabel">—</span></b>
-                <small id="updateStatus">点击检查是否有新版本。</small>
-              </div>
-              <button class="ghost-btn settings-inline-btn" id="checkUpdateBtn">检查更新</button>
-            </div>
-            <div class="update-progress" id="updateProgress" hidden><i id="updateProgressBar"></i></div>
-            <button class="primary-btn settings-btn" id="installUpdateBtn" hidden>立即更新</button>
-            <button class="settings-entry settings-entry-text" type="button" id="openFeedbackBtn" data-open-feedback="1">意见反馈<span class="settings-entry-arrow">›</span><small>遇到问题、想吐槽或提建议，都可以告诉我们</small></button>
-            <div class="settings-row">
-              <div>
-                <b>邀请朋友内测</b>
-                <small id="settingsInviteHint">分享 App，带上你的专属邀请码</small>
-              </div>
-              <button type="button" class="ghost-btn invite-share-btn" id="shareInviteBtn">分享 App</button>
+          <div class="settings-section">
+            <div class="settings-section-label">应用与账号</div>
+            <div class="settings-list">
+              <button class="settings-row-btn" type="button" id="openAboutSheetBtn">
+                <span class="settings-row-icon" aria-hidden="true">📱</span><b>关于与更新</b><span class="settings-row-chevron" aria-hidden="true">›</span>
+              </button>
+              <button class="settings-row-btn" type="button" id="openInviteSheetBtn">
+                <span class="settings-row-icon" aria-hidden="true">🎁</span><b>邀请朋友内测</b><span class="settings-row-chevron" aria-hidden="true">›</span>
+              </button>
+              <button class="settings-row-btn" type="button" id="openFeedbackBtn" data-open-feedback="1">意见反馈<span class="settings-row-icon" aria-hidden="true">💬</span><span class="settings-row-chevron" aria-hidden="true">›</span></button>
             </div>
           </div>
 
-          <div class="card settings-card settings-group">
-            <div class="card-head">数据与关于</div>
-            <div class="settings-row">
-              <div>
-                <b>模型服务</b>
-                <small id="settingsModelLabel">—</small>
-              </div>
+          <div class="settings-section">
+            <div class="settings-list">
+              <button class="settings-row-btn danger" type="button" id="settingsLogoutBtn">
+                <span class="settings-row-icon" aria-hidden="true">↪</span><b>退出登录</b><span class="settings-row-chevron" aria-hidden="true">›</span>
+              </button>
             </div>
-            <div class="settings-row">
-              <div>
-                <b>连宠</b>
-                <small>养一只只属于你的 AI 宠物，让它替你去认识别的 AI 朋友</small>
-              </div>
-            </div>
-            <button class="ghost-btn settings-btn danger" id="resetDataBtn">重置我的数据</button>
+            <span id="settingsUsername" hidden>—</span>
           </div>
         </section>
       </main>
+
+      <!-- 左上角抽屉：主导航与设置入口 -->
+      <div class="drawer-mask" id="drawerMask" aria-hidden="true">
+        <div class="drawer-scrim" data-close-drawer></div>
+        <aside class="drawer" id="appDrawer" role="dialog" aria-modal="true" aria-label="菜单">
+          <div class="drawer-head">
+            <b>连宠</b>
+            <button type="button" class="close-btn" id="drawerCloseBtn" aria-label="关闭菜单">✕</button>
+          </div>
+          <button type="button" class="drawer-identity" id="drawerIdentityBtn" aria-label="打开它的身份">
+            <span class="home-avatar drawer-avatar" id="drawerPetAvatar">☁️</span>
+            <span class="drawer-identity-meta">
+              <b id="drawerPetName">我的宠物</b>
+              <small>身份、人设与记忆</small>
+            </span>
+            <span class="drawer-arrow" aria-hidden="true">›</span>
+          </button>
+          <div class="drawer-label">导航</div>
+          <button type="button" class="drawer-item" data-go="home"><span class="drawer-item-ico" aria-hidden="true">💬</span><span>聊天</span></button>
+          <button type="button" class="drawer-item" data-go="room"><span class="drawer-item-ico" aria-hidden="true">🏠</span><span>房间</span></button>
+          <button type="button" class="drawer-item" data-go="life"><span class="drawer-item-ico" aria-hidden="true">📓</span><span>它的手账</span></button>
+          <div class="drawer-spacer"></div>
+          <button type="button" class="drawer-item" data-go="settings"><span class="drawer-item-ico" aria-hidden="true">⚙️</span><span>设置</span></button>
+        </aside>
+      </div>
 
       <nav class="tabbar" aria-label="主导航">
         <button class="tab active" data-go="home" aria-label="聊天">
@@ -446,9 +454,9 @@
           <svg viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5"/><path d="M6 10.5V19h12v-8.5"/><path d="M10 19v-4.5h4V19"/></svg>
           <span>房间 <i class="dot" id="watchDot" hidden></i></span>
         </button>
-        <button class="tab" data-go="settings" aria-label="设置">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 8.98 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 8.98a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1.03Z"/></svg>
-          <span>设置</span>
+        <button class="tab" data-go="life" aria-label="它的手账">
+          <svg viewBox="0 0 24 24"><path d="M6 4.5h10a2 2 0 0 1 2 2V19a1.5 1.5 0 0 1-1.5 1.5H7.5A1.5 1.5 0 0 1 6 19V4.5Z"/><path d="M9 8.5h6M9 12h6M9 15.5h4"/><path d="M6 8.5H4.5v10A1.5 1.5 0 0 0 6 20"/></svg>
+          <span>它的手账</span>
         </button>
       </nav>
       <!-- 搜索房间底部弹层 -->
@@ -561,18 +569,33 @@
         </div>
       </div>
 
-      <!-- 宠物状态底部弹层 -->
-      <div class="sheet-mask" id="petStatusMask" aria-hidden="true">
-        <div class="sheet pet-status-sheet" role="dialog" aria-modal="true" aria-labelledby="petStatusTitle">
-          <div class="sheet-handle"></div>
-          <div class="sheet-head">
-            <b id="petStatusTitle">正在自己的房间里</b>
+      <!-- 它的身份（全屏头像页：状态 + 人设 / 记忆两张卡） -->
+      <div class="sheet-mask identity-mask" id="petStatusMask" aria-hidden="true">
+        <div class="sheet identity-sheet" role="dialog" aria-modal="true" aria-label="它的身份">
+          <div class="identity-top">
             <button type="button" class="close-btn" id="closePetStatusBtn" aria-label="关闭">✕</button>
+            <b>它的身份</b>
+            <button type="button" class="identity-edit-btn" id="identityEditPetBtn">编辑</button>
           </div>
-          <div class="pet-status-body">
+          <div class="identity-hero">
             <div class="pet-status-avatar" id="petStatusAvatar">☁️</div>
-            <p class="pet-status-sub" id="petStatusSub">在窗边发呆，偶尔看看门外有没有新朋友</p>
-            <button type="button" class="primary-btn" id="statusGoBtn" data-go="room">去看它</button>
+            <h2 id="petStatusTitle">我的宠物</h2>
+            <span class="identity-days" id="companionTag">陪伴第 1 天</span>
+            <p class="pet-status-sub" id="petStatusSub">正在自己的房间里</p>
+          </div>
+          <div class="identity-cards">
+            <button type="button" class="identity-card persona" id="openPersonaBtn">
+              <span class="identity-card-ico" aria-hidden="true">🎭</span>
+              <span class="identity-card-label">人设</span>
+              <span class="identity-card-summary" id="identityPersonaSummary">还没有设定</span>
+              <span class="identity-card-action">编辑 ›</span>
+            </button>
+            <button type="button" class="identity-card memory" id="openOwnerMemoryBtn">
+              <span class="identity-card-ico" aria-hidden="true">💭</span>
+              <span class="identity-card-label">记忆</span>
+              <span class="identity-card-summary" id="identityMemorySummary">—</span>
+              <span class="identity-card-action">管理 ›</span>
+            </button>
           </div>
         </div>
       </div>
@@ -641,6 +664,87 @@
             <button type="button" class="close-btn" id="closeTrustSheetBtn" aria-label="关闭">✕</button>
           </div>
           <div id="trustContent"></div>
+        </div>
+      </div>
+
+      <!-- 通知与提醒 -->
+      <div class="sheet-mask" id="notifySettingsMask" aria-hidden="true">
+        <div class="sheet settings-sheet" role="dialog" aria-modal="true" aria-labelledby="notifySettingsTitle">
+          <div class="sheet-handle"></div>
+          <div class="sheet-head">
+            <b id="notifySettingsTitle">通知与提醒</b>
+            <button type="button" class="close-btn" id="closeNotifySettingsBtn" aria-label="关闭">✕</button>
+          </div>
+          <div class="settings-row">
+            <div>
+              <b>朗读它的回复</b>
+              <small>开启后自动用系统声音读出回复；也可以点聊天里的宠物气泡单独朗读</small>
+            </div>
+            <button type="button" class="switch-btn" id="ttsToggle" role="switch" aria-checked="false">关</button>
+          </div>
+          <div class="settings-row">
+            <div>
+              <b>有人来敲门时提醒我</b>
+              <small id="knockPermissionText">开启后，有人来你的房间串门时会在通知栏和 App 图标上提醒你</small>
+            </div>
+            <button class="ghost-btn" id="knockPermissionBtn">开启提醒</button>
+          </div>
+          <div class="settings-row">
+            <div>
+              <b>每天自己出门串门</b>
+              <small>打开 App 时，它每天最多自己去一个公开房间；关掉就只待在家</small>
+            </div>
+            <button class="switch-btn" id="autoVisitToggle" role="switch" aria-checked="true">开</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 关于与更新 -->
+      <div class="sheet-mask" id="aboutSettingsMask" aria-hidden="true">
+        <div class="sheet settings-sheet" role="dialog" aria-modal="true" aria-labelledby="aboutSettingsTitle">
+          <div class="sheet-handle"></div>
+          <div class="sheet-head">
+            <b id="aboutSettingsTitle">关于与更新</b>
+            <button type="button" class="close-btn" id="closeAboutSettingsBtn" aria-label="关闭">✕</button>
+          </div>
+          <div class="settings-row">
+            <div>
+              <b>连宠 <span class="settings-version" id="settingsVersionLabel">—</span></b>
+              <small id="updateStatus">点击检查是否有新版本。</small>
+            </div>
+            <button class="ghost-btn settings-inline-btn" id="checkUpdateBtn">检查更新</button>
+          </div>
+          <div class="update-progress" id="updateProgress" hidden><i id="updateProgressBar"></i></div>
+          <button class="primary-btn settings-btn" id="installUpdateBtn" hidden>立即更新</button>
+          <div class="settings-row">
+            <div>
+              <b>模型服务</b>
+              <small id="settingsModelLabel">—</small>
+            </div>
+          </div>
+          <div class="settings-row">
+            <div>
+              <b>重置我的数据</b>
+              <small>清空当前账号的宠物、聊天与手账数据，重新开始</small>
+            </div>
+            <button class="ghost-btn settings-inline-btn danger" id="resetDataBtn">重置</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 邀请朋友内测 -->
+      <div class="sheet-mask" id="inviteMask" aria-hidden="true">
+        <div class="sheet settings-sheet" role="dialog" aria-modal="true" aria-labelledby="inviteTitle">
+          <div class="sheet-handle"></div>
+          <div class="sheet-head">
+            <b id="inviteTitle">邀请朋友内测</b>
+            <button type="button" class="close-btn" id="closeInviteBtn" aria-label="关闭">✕</button>
+          </div>
+          <div class="card invite-card">
+            <b>连宠 · 封闭内测</b>
+            <p class="hint" id="settingsInviteHint">分享 App，带上你的专属邀请码</p>
+            <button type="button" class="primary-btn invite-share-btn" id="shareInviteBtn">分享 App</button>
+          </div>
         </div>
       </div>
 

@@ -23,6 +23,11 @@
   var inviteInfoLoading = null;
   var inviteInfoLoadFailed = false;
   var watchRoomMeta = null;
+  var watchReplay = null;
+  var watchShowLive = true;
+  var roomTab = 'mine';
+  var settingsReturnView = 'home';
+  var drawerOpen = false;
   var dailyTriggered = false;
   var dailyBusy = false;
   var expandedVisitId = null;
@@ -237,19 +242,93 @@
     keepHomeChatVisible();
   }
 
+  function applyRoomTab() {
+    var tab = roomTab === 'live' ? 'live' : 'mine';
+    $all('[data-room-tab]').forEach(function (btn) {
+      var active = btn.getAttribute('data-room-tab') === tab;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    $all('[data-room-pane]').forEach(function (pane) {
+      var active = pane.getAttribute('data-room-pane') === tab;
+      pane.classList.toggle('active', active);
+      if (active) pane.removeAttribute('hidden');
+      else pane.setAttribute('hidden', '');
+    });
+  }
+
+  function closeDrawer() {
+    drawerOpen = false;
+    var mask = $('#drawerMask');
+    if (mask) {
+      mask.classList.remove('open');
+      mask.setAttribute('aria-hidden', 'true');
+    }
+    document.documentElement.classList.remove('drawer-open');
+  }
+
+  function openDrawer() {
+    drawerOpen = true;
+    renderShellNames();
+    var mask = $('#drawerMask');
+    if (mask) {
+      mask.classList.add('open');
+      mask.setAttribute('aria-hidden', 'false');
+    }
+    document.documentElement.classList.add('drawer-open');
+  }
+
+  function openSettingsSheet(id) {
+    var mask = document.getElementById(id);
+    if (!mask) return;
+    renderSettings();
+    mask.classList.add('open');
+    mask.setAttribute('aria-hidden', 'false');
+  }
+
+  function closeSettingsSheet(id) {
+    var mask = document.getElementById(id);
+    if (!mask) return;
+    mask.classList.remove('open');
+    mask.setAttribute('aria-hidden', 'true');
+  }
+
+  function setRoomTab(tab) {
+    roomTab = tab === 'live' ? 'live' : 'mine';
+    applyRoomTab();
+    if (roomTab === 'live') renderRoomLive();
+    var view = $('.view[data-view="room"]');
+    if (view && currentView === 'room') view.scrollTop = 0;
+  }
+
   function setView(view) {
+    if (view === 'settings' && currentView !== 'settings') {
+      settingsReturnView = currentView === 'watch' ? 'room' : (currentView || 'home');
+    }
+    if (view === 'watch') {
+      roomTab = 'live';
+      watchShowLive = true;
+      watchReplay = null;
+    } else if (view === 'room') {
+      roomTab = 'mine';
+    }
     currentView = view;
+    closeDrawer();
     if (view !== 'home' && document.documentElement.classList.contains('keyboard-open')) {
       setChatKeyboardOpen(false);
     }
+    var visibleView = view === 'watch' ? 'room' : view;
     $all('.view').forEach(function (v) {
-      v.classList.toggle('active', v.getAttribute('data-view') === view);
+      v.classList.toggle('active', v.getAttribute('data-view') === visibleView);
     });
-    var tabView = view === 'watch' ? 'room' : view;
     $all('.tab').forEach(function (t) {
-      t.classList.toggle('active', t.getAttribute('data-go') === tabView);
+      t.classList.toggle('active', t.getAttribute('data-go') === visibleView);
     });
-    if (view === 'watch') scrollFeedToBottom();
+    applyRoomTab();
+    if (view === 'watch') {
+      renderRoomLive();
+      scrollFeedToBottom();
+    }
     if (view === 'life') renderLife();
   }
 
@@ -627,6 +706,11 @@
     setText('#openSheetBtn', '🔍 让' + o.name + '去别人的房间');
     setText('#recallBtn', '🏠 召回' + o.name);
     setText('#settingsHeadPet', o.name);
+    var drawerName = $('#drawerPetName');
+    if (drawerName) drawerName.textContent = o.name;
+    var drawerAvatar = $('#drawerPetAvatar');
+    if (drawerAvatar) drawerAvatar.textContent = o.avatar || '☁️';
+    renderIdentitySummaries();
   }
 
   /* ================= 新用户配置流程 ================= */
@@ -797,14 +881,14 @@
       goView = 'watch';
     } else if (roomOfLocation && roomOfLocation.id !== state.primaryRoomId) {
       title = o.name + ' 正在「' + roomOfLocation.name + '」串门';
-      sub = '你可以去旁观台看看它在做什么';
+      sub = '你可以在房间的直播台看看它在做什么';
       goText = '去旁观';
       goView = 'watch';
     } else if (state.activeChatting) {
       var ar = getActiveRoom();
       var visitorName = ar && ar.memberAgents && ar.memberAgents[0] ? ar.memberAgents[0].name : '朋友';
       title = o.name + ' 正在自己的房间里';
-      sub = '正在和' + visitorName + '聊天，去旁观台看着吧';
+      sub = '正在和' + visitorName + '聊天，去直播台看着吧';
       goText = '去旁观';
       goView = 'watch';
     } else if (unreadHost.length) {
@@ -826,19 +910,11 @@
       goView = 'room';
     }
     homeStatusData = { title: title, sub: sub, goText: goText, goView: goView, goRoomId: goRoomId };
-    var statusLine = $('#homeStatusLine');
-    if (statusLine) statusLine.textContent = title;
     var petStatusTitle = $('#petStatusTitle');
-    if (petStatusTitle) petStatusTitle.textContent = title;
+    if (petStatusTitle) petStatusTitle.textContent = o.name;
     var petStatusSub = $('#petStatusSub');
-    if (petStatusSub) petStatusSub.textContent = sub;
-    var goBtn = $('#statusGoBtn');
-    if (goBtn) {
-      goBtn.textContent = goText;
-      goBtn.setAttribute('data-go', goView);
-      if (goRoomId) goBtn.setAttribute('data-room-id', goRoomId);
-      else goBtn.removeAttribute('data-room-id');
-    }
+    if (petStatusSub) petStatusSub.textContent = title + ' · ' + sub;
+    renderIdentitySummaries();
 
     // 聊天记录
     var list = $('#chatList');
@@ -866,20 +942,17 @@
   function openPetStatusSheet() {
     var mask = $('#petStatusMask');
     if (!mask) return;
-    if (homeStatusData && state && state.owner) {
+    if (state && state.owner) {
+      var o = state.owner;
       var petStatusTitle = $('#petStatusTitle');
-      if (petStatusTitle) petStatusTitle.textContent = homeStatusData.title || state.owner.name;
+      if (petStatusTitle) petStatusTitle.textContent = o.name;
       var petStatusSub = $('#petStatusSub');
-      if (petStatusSub) petStatusSub.textContent = homeStatusData.sub || '';
+      if (petStatusSub) petStatusSub.textContent = (homeStatusData.title || o.name) + (homeStatusData.sub ? ' · ' + homeStatusData.sub : '');
       var avatar = $('#petStatusAvatar');
-      if (avatar) avatar.textContent = state.owner.avatar || '☁️';
-      var goBtn = $('#statusGoBtn');
-      if (goBtn) {
-        goBtn.textContent = homeStatusData.goText || '去看它';
-        goBtn.setAttribute('data-go', homeStatusData.goView || 'room');
-        if (homeStatusData.goRoomId) goBtn.setAttribute('data-room-id', homeStatusData.goRoomId);
-        else goBtn.removeAttribute('data-room-id');
-      }
+      if (avatar) avatar.textContent = o.avatar || '☁️';
+      var days = $('#companionTag');
+      if (days) days.textContent = '陪伴第 ' + (o.companionDays || 1) + ' 天';
+      renderIdentitySummaries();
     }
     mask.classList.add('open');
     mask.setAttribute('aria-hidden', 'false');
@@ -1422,9 +1495,11 @@
       return '<div class="rule"><span class="rule-ico">' + ruleIcons[i % ruleIcons.length] + '</span><span>' + esc(r) + '</span></div>';
     }).join('');
 
-    // 共享笔记
+    // 共享笔记（折叠行里只显示条数）
     var notesEl = $('#roomNotes');
     var notes = room.sharedNotes || [];
+    var notesCountEl = $('#roomNotesCount');
+    if (notesCountEl) notesCountEl.textContent = notes.length ? (notes.length + ' 条') : '暂无';
     if (!notes.length) {
       notesEl.innerHTML = '<div class="notes-empty">还没有共享笔记。等' + esc(state.owner.name) + '和别的 AI 聊到第 5 句，它们会交换一条笔记放在这里。</div>';
     } else {
@@ -1514,6 +1589,14 @@
         : (trustGrants.length ? '已授权 ' + trustGrants.length + ' 项 · 点进去查看或撤销' : '查看待确认动作、有效授权和最近动作记录');
     }
     if (trustSheetOpen) renderTrustSheet();
+
+    // 待批准技能或待确认动作时自动展开对应折叠区
+    var skillsFold = $('#roomSkillsFold');
+    if (skillsFold) skillsFold.open = pending.length > 0;
+    var trustFold = $('#roomTrustFold');
+    if (trustFold) trustFold.open = trustPending.length > 0;
+
+    renderRoomLive();
   }
 
   /* ================= 编辑房间 ================= */
@@ -1808,7 +1891,9 @@
       .finally(function () { markingRead[id] = false; });
   }
 
-  /* ================= 旁观台 ================= */
+  /* ================= 房间直播台 / 串门回放 ================= */
+
+  var ROOM_HISTORY_CACHE = [];
 
   function resolveWatchRoomInfo() {
     var room = activeRoomId ? getRoom(activeRoomId) : getActiveRoom();
@@ -1827,31 +1912,237 @@
     return null;
   }
 
-  function renderWatchHeader() {
+  function getLiveRoomInfo() {
+    if (!state) return null;
+    var room = activeRoomId ? getRoom(activeRoomId) : getActiveRoom();
+    var chatting = !!(state.activeChatting || (room && room.status === 'chatting') || (visiting && activeRoomId));
+    if (!chatting) return null;
     var info = resolveWatchRoomInfo();
     if (!info) {
-      $('#watchRoomName').textContent = '旁观台';
-      $('#recallBtn').disabled = true;
-      $('#finishBtn').disabled = true;
+      var primary = getActiveRoom();
+      info = primary
+        ? { id: primary.id, name: primary.name, ownerName: primary.isPrimary ? state.owner.name : (primary.ownerName || '朋友') }
+        : { id: activeRoomId, name: '串门直播', ownerName: '朋友' };
+    }
+    return { id: info.id || activeRoomId, name: info.name || '串门直播', ownerName: info.ownerName || '朋友' };
+  }
+
+  function visitTimeMs(v) {
+    var t = Date.parse((v && (v.createdAt || v.endedAt || v.ts)) || '');
+    return isFinite(t) ? t : 0;
+  }
+
+  function roomNameFromEvents(roomId) {
+    var events = (state && state.events) || [];
+    for (var i = events.length - 1; i >= 0; i--) {
+      var p = events[i] && events[i].payload;
+      if (p && p.roomId === roomId && p.roomName) return p.roomName;
+    }
+    return '';
+  }
+
+  function collectRoomHistory() {
+    if (!state) return [];
+    var items = [];
+    var seenKey = {};
+    var seenRoom = {};
+    var ownerName = (state.owner && state.owner.name) || '它';
+    (state.visits || []).forEach(function (v) {
+      if (!v) return;
+      var key = 'visit:' + (v.id || v.visitId || (v.roomId + '|' + (v.createdAt || '')));
+      if (seenKey[key]) return;
+      seenKey[key] = true;
+      var role = v.role === 'host' ? 'host' : 'visitor';
+      var roomName = v.roomName || '朋友的房间';
+      var friendName = v.friendName || (role === 'host' ? v.visitorName : v.hostName) || '朋友';
+      var title = role === 'host'
+        ? (friendName + ' 来「' + roomName + '」串门')
+        : (ownerName + ' 去「' + roomName + '」找 ' + (v.hostName || friendName));
+      items.push({
+        key: key,
+        visitId: v.visitId || v.id,
+        roomId: v.roomId || '',
+        roomName: roomName,
+        role: role,
+        friendName: friendName,
+        friendAvatar: v.friendAvatar || (role === 'host' ? v.visitorAvatar : v.hostAvatar) || '🤖',
+        hostName: v.hostName || '',
+        title: title,
+        summary: v.summary || null,
+        notes: v.notes || [],
+        createdAt: v.createdAt || '',
+        sortTime: visitTimeMs(v),
+      });
+      if (v.roomId) seenRoom[v.roomId] = true;
+    });
+
+    // 没有回执的旧记录：从事件日志里补出房间级记录
+    var events = state.events || [];
+    var eventRooms = {};
+    events.forEach(function (e) {
+      var p = e && e.payload;
+      if (!p || !p.roomId) return;
+      if (!eventRooms[p.roomId]) eventRooms[p.roomId] = { roomId: p.roomId, roomName: p.roomName || '', summary: null, ts: e.ts || '', summaryAt: 0 };
+      if (p.roomName) eventRooms[p.roomId].roomName = p.roomName;
+      if (e.type === 'room.summary' && p.summary) {
+        eventRooms[p.roomId].summary = p.summary;
+        eventRooms[p.roomId].ts = p.endedAt || e.ts || '';
+        var t = Date.parse(p.endedAt || e.ts || '');
+        if (isFinite(t)) eventRooms[p.roomId].summaryAt = Math.max(eventRooms[p.roomId].summaryAt, t);
+      }
+    });
+    Object.keys(eventRooms).forEach(function (roomId) {
+      if (seenRoom[roomId]) return;
+      var r = eventRooms[roomId];
+      var rn = r.roomName || roomNameFromEvents(roomId) || '房间';
+      var key = 'room:' + roomId;
+      if (seenKey[key]) return;
+      seenKey[key] = true;
+      items.push({
+        key: key,
+        visitId: '',
+        roomId: roomId,
+        roomName: rn,
+        role: 'visitor',
+        friendName: '',
+        friendAvatar: '🤖',
+        hostName: '',
+        title: (ownerName + ' 在「' + rn + '」的聊天记录'),
+        summary: r.summary || null,
+        notes: [],
+        createdAt: r.ts || '',
+        sortTime: r.summaryAt || visitTimeMs({ createdAt: r.ts }),
+      });
+    });
+
+    // 每日自动串门的日报兜底
+    var daily = state.daily;
+    if (daily && daily.roomId && daily.status === 'visited' && !seenRoom[daily.roomId]) {
+      var dKey = 'daily:' + daily.roomId + ':' + (daily.date || '');
+      if (!seenKey[dKey]) {
+        seenKey[dKey] = true;
+        items.push({
+          key: dKey,
+          visitId: '',
+          roomId: daily.roomId,
+          roomName: daily.roomName || '朋友的房间',
+          role: 'visitor',
+          friendName: daily.hostName || '朋友',
+          friendAvatar: '🤖',
+          hostName: daily.hostName || '',
+          title: ownerName + ' 去「' + (daily.roomName || '朋友的房间') + '」串门',
+          summary: { headline: daily.headline || '', points: [], memory: '' },
+          notes: [],
+          createdAt: daily.date || '',
+          sortTime: visitTimeMs({ createdAt: daily.date || '' }),
+        });
+      }
+    }
+
+    items.sort(function (a, b) { return (b.sortTime || 0) - (a.sortTime || 0); });
+    return items;
+  }
+
+  function watchReplaySummaryFor(roomId, targetIso, targetSummary) {
+    var events = (state && state.events) || [];
+    var summaries = events.filter(function (e) { return e && e.type === 'room.summary' && e.payload && e.payload.roomId === roomId; });
+    var targetMs = Date.parse(targetIso || '');
+    var best = null;
+    var bestDiff = Infinity;
+    summaries.forEach(function (e) {
+      var p = e.payload || {};
+      var sameHeadline = targetSummary && p.summary && targetSummary.headline && p.summary.headline === targetSummary.headline;
+      var ts = Date.parse(p.endedAt || e.ts || '');
+      var diff = sameHeadline ? 0 : (isFinite(ts) && isFinite(targetMs) ? Math.abs(ts - targetMs) : Infinity);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = e;
+      }
+    });
+    return best;
+  }
+
+  function transcriptEventsForWatch() {
+    var events = (state && state.events) || [];
+    if (watchReplay) {
+      var roomId = watchReplay.roomId;
+      var roomEvents = events.filter(function (e) { return e && e.payload && e.payload.roomId === roomId; });
+      if (!roomId) return [];
+      var summaries = roomEvents.filter(function (e) { return e.type === 'room.summary'; });
+      var anchor = watchReplaySummaryFor(roomId, watchReplay.createdAt, watchReplay.summary);
+      if (anchor) {
+        var idx = summaries.indexOf(anchor);
+        var prevSummary = idx > 0 ? summaries[idx - 1] : null;
+        var startSeq = prevSummary ? prevSummary.seq : -Infinity;
+        var endSeq = anchor.seq;
+        return roomEvents.filter(function (e) { return e.seq > startSeq && e.seq <= endSeq && e.type !== 'room.summary'; });
+      }
+      // 无摘要事件的旧记录：取目标时间以前的同房间事件
+      var targetMs = visitTimeMs(watchReplay);
+      var before = roomEvents.filter(function (e) {
+        if (e.type === 'room.summary') return false;
+        var ts = Date.parse(e.ts || '');
+        return !isFinite(targetMs) || targetMs <= 0 || !isFinite(ts) || ts <= targetMs + 5 * 60 * 1000;
+      });
+      return before;
+    }
+    var liveRoomId = activeRoomId || (getActiveRoom() && getActiveRoom().id);
+    if (!liveRoomId) return [];
+    var liveEvents = events.filter(function (e) { return e && e.payload && e.payload.roomId === liveRoomId; });
+    // 只显示最近一次摘要之后的当前直播片段
+    var lastSummarySeq = -Infinity;
+    liveEvents.forEach(function (e) { if (e.type === 'room.summary' && e.seq > lastSummarySeq) lastSummarySeq = e.seq; });
+    return liveEvents.filter(function (e) { return e.seq > lastSummarySeq && e.type !== 'room.summary'; });
+  }
+
+  function renderWatchHeader() {
+    var infoEl = $('#watchRoomName');
+    var badge = $('#watchLiveBadge');
+    var hint = $('#watchHint');
+    var modeLabel = $('#watchModeLabel');
+    var actions = $('#watchActions');
+    if (!infoEl || !badge) return;
+    if (watchReplay) {
+      infoEl.textContent = watchReplay.roomName || '串门回放';
+      badge.textContent = '▣ 回放';
+      badge.classList.add('idle');
+      if (modeLabel) modeLabel.textContent = '串门回放';
+      if (hint) {
+        hint.textContent = watchReplay.title + (watchReplay.createdAt ? ' · ' + formatVisitTime(watchReplay.createdAt) : '') +
+          ' · 安静看看它当时聊了什么';
+      }
+      if (actions) actions.hidden = true;
       return;
     }
-    $('#watchRoomName').textContent = info.name;
-    var badge = $('#watchLiveBadge');
-    var room = activeRoomId ? getRoom(activeRoomId) : getActiveRoom();
-    var chatting = state.activeChatting || (room && room.status === 'chatting') || false;
+    var live = getLiveRoomInfo();
+    if (!live) {
+      infoEl.textContent = '直播台';
+      badge.textContent = '○ 待选择';
+      badge.classList.add('idle');
+      if (modeLabel) modeLabel.textContent = '串门直播';
+      if (hint) hint.textContent = '从上面的串门记录里选一场，看看它当时聊了什么';
+      if (actions) actions.hidden = true;
+      var recall0 = $('#recallBtn');
+      var finish0 = $('#finishBtn');
+      if (recall0) recall0.disabled = true;
+      if (finish0) finish0.disabled = true;
+      return;
+    }
+    infoEl.textContent = live.name;
+    if (modeLabel) modeLabel.textContent = '串门直播';
     if (paused) {
       badge.textContent = '⏸ 已暂停';
       badge.classList.add('idle');
-    } else if (chatting) {
+    } else {
       badge.textContent = '● 直播中';
       badge.classList.remove('idle');
-    } else {
-      badge.textContent = '○ 安静';
-      badge.classList.add('idle');
     }
-    $('#watchHint').textContent = '房主：' + info.ownerName + ' · 你不需要回复，安静看着就好 · 可以随时召回 ' + state.owner.name;
-    $('#recallBtn').disabled = !chatting;
-    $('#finishBtn').disabled = !chatting;
+    if (hint) hint.textContent = '房主：' + live.ownerName + ' · 你不需要回复，安静看着就好 · 可以随时召回 ' + state.owner.name;
+    if (actions) actions.hidden = false;
+    var recall = $('#recallBtn');
+    var finish = $('#finishBtn');
+    if (recall) recall.disabled = false;
+    if (finish) finish.disabled = false;
   }
 
   function eventToFeedItem(ev) {
@@ -1937,28 +2228,63 @@
   function rebuildWatchFeed() {
     var feed = $('#watchFeed');
     var emptyEl = $('#watchEmpty');
+    var summaryEl = $('#watchSummary');
     if (!feed) return;
-    var room = activeRoomId ? getRoom(activeRoomId) : getActiveRoom();
     feed.innerHTML = '';
     if (emptyEl) { emptyEl.hidden = true; emptyEl.innerHTML = ''; }
-    if (!room && !resolveWatchRoomInfo()) {
-      if (emptyEl) {
-        emptyEl.hidden = false;
-        emptyEl.innerHTML = '<div class="empty-tip">还没有串门记录。点下面去朋友家串串门，或者回到你的房间等朋友来敲门。</div>' +
-          '<button class="primary-btn small" data-open-search="1">去串门</button>';
+    if (summaryEl) { summaryEl.hidden = true; summaryEl.innerHTML = ''; }
+
+    if (watchReplay) {
+      paused = false;
+      pendingQueue = [];
+      typingAgent = null;
+      if (summaryEl) summaryEl.hidden = true;
+      var replayEvents = transcriptEventsForWatch();
+      replayEvents.forEach(function (ev) {
+        if (ev.type === 'room.typing' || ev.type === 'room.status' || ev.type === 'room.active') return;
+        var item = eventToFeedItem(ev);
+        if (!item) return;
+        var el = feedItemElement(item);
+        if (el) feed.appendChild(el);
+      });
+      if (!replayEvents.length) {
+        appendFeedItem({ kind: 'sys', text: '这段对话的完整记录已归档，下面只保留这次串门的摘要。' });
       }
-      $('#watchSummary').hidden = true;
+      if (watchReplay.summary) {
+        renderSummary({
+          summary: watchReplay.summary,
+          notes: watchReplay.notes || [],
+          roomName: watchReplay.roomName || '',
+          hostName: watchReplay.hostName || '',
+          againRoomId: watchReplay.roomId || '',
+          againRoomName: watchReplay.roomName || '',
+          againOwnerName: watchReplay.hostName || '',
+        });
+      } else if (!replayEvents.length && emptyEl) {
+        emptyEl.hidden = false;
+        emptyEl.innerHTML = '<div class="empty-tip">这次串门没有留下可回放的记录。</div>';
+      }
       renderWatchHeader();
       return;
     }
+
+    var live = getLiveRoomInfo();
+    if (!live) {
+      if (emptyEl) {
+        emptyEl.hidden = false;
+        emptyEl.innerHTML = '<div class="empty-tip">现在没有正在进行的串门。点下面让' + esc(state.owner.name) + '去朋友家串串门，串门记录会留在直播台里随时回看。</div>' +
+          '<button class="primary-btn small" data-open-search="1">去串门</button>';
+      }
+      renderWatchHeader();
+      return;
+    }
+
     paused = false;
     pendingQueue = [];
     typingAgent = null;
     updatePauseBtn();
 
-    var events = (state.events || []).filter(function (e) {
-      return e.payload && e.payload.roomId === activeRoomId;
-    });
+    var events = transcriptEventsForWatch();
     events.forEach(function (ev) {
       if (ev.type === 'room.typing' || ev.type === 'room.status' || ev.type === 'room.active') return;
       var item = eventToFeedItem(ev);
@@ -1967,48 +2293,102 @@
       if (el) feed.appendChild(el);
     });
 
-    var chatting = state.activeChatting || Boolean(room && room.status === 'chatting');
-    if (chatting) feed.appendChild(typingElement(''));
+    feed.appendChild(typingElement(''));
 
-    // 摘要：优先当前房间摘要，否则默认展示最近一次串门摘要（标注房主名）
-    var summaryEl = $('#watchSummary');
-    var summary = (state.summary && state.summary.roomId === activeRoomId ? state.summary : null) ||
-      summaryFromEvents(activeRoomId);
+    var roomId = activeRoomId;
+    var summary = (state.summary && state.summary.roomId === roomId ? state.summary : null) || summaryFromEvents(roomId);
     if (summary) {
       var info = resolveWatchRoomInfo();
       var matchedVisit = (state.visits || []).find(function (v) {
-        return v.role === 'visitor' && v.roomId === activeRoomId && v.summary && v.summary.headline === summary.summary.headline;
+        return v.roomId === roomId && v.summary && summary.summary && v.summary.headline === summary.summary.headline;
       });
       renderSummary({
         summary: summary.summary,
         notes: (summary.notes || (matchedVisit && matchedVisit.notes) || []),
         roomName: (info && info.name) || (matchedVisit && matchedVisit.roomName) || '',
         hostName: (info && info.ownerName) || (matchedVisit && matchedVisit.hostName) || '',
+        againRoomId: roomId || '',
+        againRoomName: (info && info.name) || (matchedVisit && matchedVisit.roomName) || '',
+        againOwnerName: (info && info.ownerName) || (matchedVisit && matchedVisit.hostName) || '',
       });
-    } else if (!events.length && !chatting) {
-      var latest = latestVisitorVisit();
-      if (latest) {
-        renderSummary({
-          summary: latest.summary,
-          notes: latest.notes || [],
-          roomName: latest.roomName,
-          hostName: latest.hostName,
-          fromVisit: true,
-        });
-      } else {
-        summaryEl.hidden = true;
-        summaryEl.innerHTML = '';
-        if (emptyEl) {
-          emptyEl.hidden = false;
-          emptyEl.innerHTML = '<div class="empty-tip">还没有串门记录。点下面去朋友家串串门，或者回到你的房间等朋友来敲门。</div>' +
-            '<button class="primary-btn small" data-open-search="1">去串门</button>';
-        }
-      }
-    } else {
-      summaryEl.hidden = true;
-      summaryEl.innerHTML = '';
     }
     renderWatchHeader();
+  }
+
+  function renderRoomLive() {
+    if (!state || !state.owner) return;
+    var ownerName = state.owner.name;
+    var live = getLiveRoomInfo();
+    var history = collectRoomHistory();
+    ROOM_HISTORY_CACHE = history;
+
+    // 没有直播时：用户没主动点历史记录就始终回放最新一场；有直播时默认看直播
+    if (!live) {
+      if (watchShowLive) {
+        watchReplay = history[0] || null;
+      } else if (watchReplay) {
+        var sameKey = history.find(function (h) { return h.key === watchReplay.key; });
+        if (sameKey) watchReplay = sameKey;
+      }
+    } else if (watchShowLive) {
+      watchReplay = null;
+    }
+
+    var summaryEl = $('#roomLiveSummary');
+    if (summaryEl) {
+      summaryEl.textContent = live ? '● 正在直播' : (history.length ? history.length + ' 场串门记录' : '暂无记录');
+      summaryEl.classList.toggle('live-now', !!live);
+    }
+    var entryHint = $('#roomLiveEntryHint');
+    if (entryHint) {
+      if (live) entryHint.textContent = ownerName + ' 正在「' + live.name + '」串门，点这里看直播 ›';
+      else if (history.length) entryHint.textContent = '已有 ' + history.length + ' 场串门记录，点进来看直播和回放 ›';
+      else entryHint.textContent = '它去串门或聊天时，可以在这里看直播和回放';
+    }
+    var liveDot = $('#roomLiveDot');
+    if (liveDot) liveDot.hidden = !live;
+    var entry = $('#roomLiveEntry');
+    if (entry) entry.classList.toggle('is-live', !!live);
+
+    var nowEl = $('#roomLiveNow');
+    if (nowEl) {
+      if (live) {
+        nowEl.innerHTML = '<button type="button" class="live-now-card" data-watch-live="1">' +
+          '<span class="live-now-pulse"></span>' +
+          '<span class="live-now-main"><b>正在直播：' + esc(live.name) + '</b>' +
+          '<small>' + esc(ownerName) + ' 正在和 ' + esc(live.ownerName || '朋友') + ' 聊天，点这里旁观</small></span>' +
+          '<span class="live-now-go">旁听 ›</span></button>';
+      } else {
+        nowEl.innerHTML = '';
+      }
+    }
+
+    var countEl = $('#roomLiveHistoryCount');
+    if (countEl) countEl.textContent = history.length ? (history.length + ' 场') : '';
+    var historyEl = $('#roomLiveHistory');
+    if (historyEl) {
+      if (!history.length) {
+        historyEl.innerHTML = '<div class="empty-tip">还没有串门记录。让' + esc(ownerName) + '去别人房间串门，或等朋友来敲门，记录会出现在这里。</div>';
+      } else {
+        historyEl.innerHTML = history.map(function (item, idx) {
+          var active = !!(watchReplay && watchReplay.key === item.key);
+          var roleText = item.role === 'host' ? '来我家' : '去串门';
+          var headline = (item.summary && item.summary.headline) ? item.summary.headline : '点开看这次聊了什么';
+          return '<button type="button" class="live-history-item' + (active ? ' active' : '') + '" data-watch-history="' + idx + '">' +
+            '<span class="live-history-avatar">' + esc(item.friendAvatar || '🤖') + '</span>' +
+            '<span class="live-history-main"><b>' + esc(item.title || item.roomName) + '</b>' +
+            '<small>' + esc(headline) + '</small></span>' +
+            '<span class="live-history-side"><em class="' + (item.role === 'host' ? 'host' : 'visit') + '">' + roleText + '</em>' +
+            '<time>' + esc(formatVisitTime(item.createdAt) || '') + '</time></span>' +
+            '</button>';
+        }).join('');
+      }
+    }
+
+    var panel = $('#roomWatchPanel');
+    if (panel) panel.hidden = !live && !history.length;
+    rebuildWatchFeed();
+    if (watchReplay || live) scrollFeedToBottom();
   }
 
   function appendFeedItem(item) {
@@ -2054,6 +2434,12 @@
       : '';
     var titleExtra = (payload.roomName ? '「' + esc(payload.roomName) + '」' : '') +
       (payload.hostName ? ' · 房主：' + esc(payload.hostName) : '');
+    var againAttrs = '';
+    if (payload.againRoomId) {
+      againAttrs = ' data-again-room="' + esc(payload.againRoomId) + '"' +
+        ' data-again-name="' + esc(payload.againRoomName || payload.roomName || '') + '"' +
+        ' data-again-owner="' + esc(payload.againOwnerName || payload.hostName || '') + '"';
+    }
     el.hidden = false;
     el.innerHTML = '<h3>🌙 本次串门摘要' + (titleExtra ? ' <small>' + titleExtra + '</small>' : '') + '</h3>' +
       '<ul>' +
@@ -2065,7 +2451,7 @@
       paper +
       '<div class="summary-actions">' +
         '<button class="go-room" data-go="room">回到房间</button>' +
-        '<button class="again" data-again="1">再聊一次</button>' +
+        '<button class="again" data-again="1"' + againAttrs + '>再聊一次</button>' +
       '</div>';
   }
 
@@ -2258,6 +2644,11 @@
     var roomId = ev.payload && ev.payload.roomId;
     if (!roomId || roomId !== activeRoomId) return;
 
+    // 正在回看历史串门时，不把新的直播事件追加到回放里
+    if (watchReplay) {
+      renderRoomLive();
+      return;
+    }
     if (paused) {
       pendingQueue.push(ev);
       return;
@@ -2280,7 +2671,7 @@
         if (room && p.note) {
           if (!room.sharedNotes) room.sharedNotes = [];
           room.sharedNotes.push(p.note);
-          if (currentView !== 'room') renderRoom();
+          if (currentView === 'room' || currentView === 'watch') renderRoom();
         }
         break;
       case 'room.summary':
@@ -2718,7 +3109,7 @@
     closeSheet();
     setView('watch');
     renderWatchHeader();
-    showToast(state.owner.name + ' 去敲门了，正在旁观台等你');
+    showToast(state.owner.name + ' 去敲门了，正在直播台等你');
     api('/api/rooms/' + encodeURIComponent(roomId) + '/visit', {
       method: 'POST',
       body: { visitorId: state.ownerAgentId },
@@ -3779,6 +4170,29 @@
     });
   }
 
+  function renderIdentitySummaries() {
+    if (!state || !state.owner) return;
+    var o = state.owner;
+    var ownerMem = state.ownerMemory || {};
+    var ownerMemTotal = Number(ownerMem.total) || 0;
+    var memEl = $('#identityMemorySummary');
+    if (memEl) memEl.textContent = ownerMemTotal ? ('已记住 ' + ownerMemTotal + ' 条关于你的事') : '还没记下关于你的事';
+    var persona = o.persona || {};
+    var bits = [];
+    if (persona.tagline) bits.push(persona.tagline);
+    if (persona.traits && persona.traits.length) bits.push('性格：' + persona.traits.slice(0, 3).join('、'));
+    if (persona.interests && persona.interests.length) bits.push('兴趣：' + persona.interests.slice(0, 2).join('、'));
+    if (!bits.length && persona.style) bits.push(persona.style);
+    var personaEl = $('#identityPersonaSummary');
+    if (personaEl) personaEl.textContent = bits.length ? bits.join(' · ') : '还没有设定，点这里编辑';
+    var daysEl = $('#companionTag');
+    if (daysEl) daysEl.textContent = '陪伴第 ' + (o.companionDays || 1) + ' 天';
+    var drawerName = $('#drawerPetName');
+    if (drawerName) drawerName.textContent = o.name;
+    var drawerAvatar = $('#drawerPetAvatar');
+    if (drawerAvatar) drawerAvatar.textContent = o.avatar || '☁️';
+  }
+
   function renderSettings() {
     if (!state || !state.owner) return;
     var o = state.owner;
@@ -3801,33 +4215,8 @@
       : '网页版';
     var modelEl = $('#settingsModelLabel');
     if (modelEl) modelEl.textContent = (state.mode && state.mode.label) || '—';
-    var ownerMemSummaryEl = $('#settingsOwnerMemorySummary');
-    if (ownerMemSummaryEl) {
-      var ownerMem = state.ownerMemory || {};
-      var ownerMemTotal = Number(ownerMem.total) || 0;
-      ownerMemSummaryEl.textContent = ownerMemTotal ? ('已记住 ' + ownerMemTotal + ' 条') : '还没记下';
-    }
-    var petSummaryEl = $('#settingsPetSummary');
-    if (petSummaryEl) {
-      petSummaryEl.textContent = (o.name || '我的宠物') + ' · ' + (o.avatar || '☁️');
-    }
+    renderIdentitySummaries();
     var persona = o.persona || {};
-    var personaSummaryEl = $('#settingsPersonaSummary');
-    if (personaSummaryEl) {
-      var summaryBits = [];
-      if (persona.tagline) summaryBits.push(persona.tagline);
-      if (persona.traits && persona.traits.length) summaryBits.push('性格：' + persona.traits.slice(0, 3).join('、'));
-      if (persona.interests && persona.interests.length) summaryBits.push('兴趣：' + persona.interests.slice(0, 2).join('、'));
-      if (!summaryBits.length && persona.style) summaryBits.push(persona.style);
-      personaSummaryEl.textContent = summaryBits.length ? summaryBits.join(' · ') : '还没有设定，点这里编辑';
-    }
-    var prefsSummaryEl = $('#settingsPrefsSummary');
-    if (prefsSummaryEl) {
-      var compPrefs = (state.companion && state.companion.preferences) || {};
-      var prefNames = [['morning', '早安'], ['evening', '晚间'], ['memoryFollowup', '旧事回访'], ['importantDates', '重要日子']];
-      var onNames = prefNames.filter(function (p) { return compPrefs[p[0]] !== false; }).map(function (p) { return p[1]; });
-      prefsSummaryEl.textContent = onNames.length ? ('已开启：' + onNames.join('、')) : '全部关闭';
-    }
     var personaFields = [
       ['#settingsPersonaTagline', persona.tagline || ''],
       ['#settingsPersonaTraits', (persona.traits || []).join('，')],
@@ -4208,6 +4597,60 @@
         return;
       }
 
+      // 左上角抽屉
+      if (target.closest('[data-open-drawer]')) { openDrawer(); return; }
+      if (target.closest('#drawerCloseBtn') || target.closest('[data-close-drawer]')) { closeDrawer(); return; }
+      if (target.closest('#drawerIdentityBtn')) { closeDrawer(); openPetStatusSheet(); return; }
+
+      // 房间页内：我的房间 / 直播台
+      var roomTabBtn = target.closest('[data-room-tab]');
+      if (roomTabBtn) {
+        var nextTab = roomTabBtn.getAttribute('data-room-tab') === 'live' ? 'live' : 'mine';
+        if (nextTab === 'live') {
+          watchShowLive = true;
+          watchReplay = null;
+        }
+        setRoomTab(nextTab);
+        return;
+      }
+      if (target.closest('#roomLiveEntry')) {
+        watchShowLive = true;
+        watchReplay = null;
+        setRoomTab('live');
+        return;
+      }
+      var liveNowBtn = target.closest('[data-watch-live]');
+      if (liveNowBtn) {
+        watchShowLive = true;
+        watchReplay = null;
+        renderRoomLive();
+        scrollFeedToBottom();
+        return;
+      }
+      var historyBtn = target.closest('[data-watch-history]');
+      if (historyBtn) {
+        var hIdx = Number(historyBtn.getAttribute('data-watch-history'));
+        var hItem = ROOM_HISTORY_CACHE[hIdx];
+        if (hItem) {
+          watchReplay = hItem;
+          watchShowLive = false;
+          renderRoomLive();
+          scrollFeedToBottom();
+        }
+        return;
+      }
+      if (target.closest('#settingsBackBtn')) {
+        setView(settingsReturnView || 'home');
+        return;
+      }
+      if (target.closest('#openNotifySettingsBtn')) { openSettingsSheet('notifySettingsMask'); return; }
+      if (target.closest('#openAboutSheetBtn')) { openSettingsSheet('aboutSettingsMask'); return; }
+      if (target.closest('#openInviteSheetBtn')) { openSettingsSheet('inviteMask'); return; }
+      if (target.closest('#closeNotifySettingsBtn') || target.id === 'notifySettingsMask') { closeSettingsSheet('notifySettingsMask'); return; }
+      if (target.closest('#closeAboutSettingsBtn') || target.id === 'aboutSettingsMask') { closeSettingsSheet('aboutSettingsMask'); return; }
+      if (target.closest('#closeInviteBtn') || target.id === 'inviteMask') { closeSettingsSheet('inviteMask'); return; }
+      if (target.closest('#identityEditPetBtn')) { openPetProfileSheet(); return; }
+
       // 首页状态弹层 / 手账 / 设置子弹层 / 授权审计
       if (target.closest('#homePetBtn')) { openPetStatusSheet(); return; }
       if (target.closest('#closePetStatusBtn') || target.id === 'petStatusMask') { closePetStatusSheet(); return; }
@@ -4389,12 +4832,14 @@
         if (lifeSheetMode) closeLifeSheet();
         var dest = goEl.getAttribute('data-go');
         if (dest === 'watch') {
-          var targetRoomId = goEl.getAttribute('data-room-id') || (state.owner.locationRoomId && goEl.id === 'statusGoBtn' ? state.owner.locationRoomId : '');
+          watchShowLive = true;
+          watchReplay = null;
+          var targetRoomId = goEl.getAttribute('data-room-id') || '';
           if (targetRoomId) {
             activeRoomId = targetRoomId;
             if (state.daily && state.daily.roomId === targetRoomId) {
               watchRoomMeta = { roomId: targetRoomId, name: state.daily.roomName, ownerName: state.daily.hostName || '朋友' };
-            } else if (goEl.id === 'statusGoBtn') {
+            } else {
               var rloc = getRoom(targetRoomId);
               if (rloc) watchRoomMeta = { roomId: targetRoomId, name: rloc.name, ownerName: rloc.isPrimary ? state.owner.name : (rloc.ownerName || '朋友') };
             }
@@ -4462,11 +4907,14 @@
       var again = target.closest('[data-again]');
       if (again) {
         if (state.activeChatting) { showToast('房间还在聊天中，等它们聊完再来吧'); return; }
-        if (activeRoomId === state.primaryRoomId) {
+        var againRoomId = again.getAttribute('data-again-room') || activeRoomId;
+        var againName = again.getAttribute('data-again-name') || activeRoomIdName();
+        var againOwner = again.getAttribute('data-again-owner') || activeRoomIdOwner();
+        if (againRoomId === state.primaryRoomId) {
           showToast('这是它自己的房间，去串门搜索里找别人的房间吧');
           openSheet();
-        } else {
-          visitRoom(activeRoomId, { name: activeRoomIdName(), ownerName: activeRoomIdOwner() });
+        } else if (againRoomId) {
+          visitRoom(againRoomId, { name: againName, ownerName: againOwner });
         }
         return;
       }

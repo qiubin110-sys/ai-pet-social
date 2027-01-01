@@ -16,13 +16,16 @@ function sliceBetween(src, startMarker, endMarker) {
   return src.slice(start, end);
 }
 
-test('聊天优先：首页只保留紧凑宠物身份条、全屏聊天和聊天内待确认卡', () => {
+test('聊天优先：首页只留头像与名字的极简顶栏，全屏聊天和聊天内待确认卡', () => {
   const home = sliceBetween(html, 'data-view="home"', 'data-view="room"');
   assert.ok(home.includes('id="homeTop"'));
   assert.ok(home.includes('id="homePetBtn"'));
-  assert.ok(home.includes('id="homeStatusLine"'));
-  assert.ok(home.includes('id="homeSpaceBtn"'));
-  assert.match(home, /data-go="life"[^>]*aria-label="手账"[^>]*>📓 手账/);
+  assert.ok(home.includes('data-open-drawer'), '左上角保留抽屉菜单按钮');
+  assert.ok(home.includes('id="knockBellBtn"'));
+  assert.ok(!home.includes('id="homeStatusLine"'), '顶部不再放状态小字');
+  assert.ok(!home.includes('id="homeSpaceBtn"'), '手账入口移到底栏');
+  assert.ok(!home.includes('id="companionTag"'), '陪伴天数收进头像身份页');
+  assert.ok(!home.includes('id="statusPulse"'));
   assert.ok(home.indexOf('class="home-top"') < home.indexOf('class="card chat-card"'));
   assert.ok(!home.includes('id="petSvg"'));
   assert.ok(!home.includes('class="pet-stage"'));
@@ -44,20 +47,38 @@ test('聊天优先：首页只保留紧凑宠物身份条、全屏聊天和聊�
   assert.ok(!js.includes("$('#petBubble').textContent"));
 });
 
-test('底部导航收成聊天 / 房间 / 设置三项，旁观台改成房间内回退的状态页', () => {
+test('底部导航收成聊天 / 房间 / 它的手账三项，设置收进左上角抽屉，直播台并入房间页', () => {
   const nav = sliceBetween(html, '<nav class="tabbar"', '</nav>');
   assert.equal((nav.match(/class="tab(?:\s+active)?"/g) || []).length, 3);
   assert.ok(nav.includes('data-go="home"'));
   assert.ok(nav.includes('data-go="room"'));
-  assert.ok(nav.includes('data-go="settings"'));
+  assert.ok(nav.includes('data-go="life"'));
+  assert.ok(!nav.includes('data-go="settings"'), '设置不再占底栏');
   assert.ok(!nav.includes('data-go="watch"'));
   assert.ok(nav.includes('id="watchDot"'), '串门进行中小红点挂在房间 tab 上');
   assert.ok(nav.includes('<span>聊天</span>'));
   assert.ok(nav.includes('<span>房间'));
+  assert.ok(nav.includes('<span>它的手账</span>'));
 
-  const watch = sliceBetween(html, 'data-view="watch"', 'data-view="friends"');
-  assert.match(watch, /data-go="room"[^>]*>‹ 回房间/);
-  assert.match(js, /var tabView = view === 'watch' \? 'room' : view;/);
+  const drawer = sliceBetween(html, 'id="drawerMask"', '<nav class="tabbar"');
+  assert.ok(drawer.includes('id="drawerSettingsBtn"') || drawer.includes('data-go="settings"'), '设置入口在抽屉里');
+  assert.ok(drawer.includes('id="drawerIdentityBtn"'));
+  assert.ok(drawer.includes('data-go="life"'));
+
+  const room = sliceBetween(html, 'data-view="room"', 'data-view="friends"');
+  assert.ok(room.includes('data-room-tab="mine"'));
+  assert.ok(room.includes('data-room-tab="live"'));
+  assert.ok(room.includes('data-room-pane="mine"'));
+  assert.ok(room.includes('data-room-pane="live"'));
+  assert.ok(room.includes('id="roomLiveEntry"'));
+  assert.ok(room.includes('id="roomLiveHistory"'));
+  assert.ok(room.includes('id="watchFeed"'));
+  assert.ok(room.includes('id="watchPauseBtn"'));
+  assert.ok(!html.includes('data-view="watch"'), '不再有独立顶层旁观台页');
+  assert.match(js, /var visibleView = view === 'watch' \? 'room' : view;/);
+  assert.match(js, /function setRoomTab\(/);
+  assert.match(js, /function renderRoomLive\(/);
+  assert.match(js, /function collectRoomHistory\(/);
 });
 
 test('我的手账：拆成手账 / 日程与提醒两个页签，表单全部移入底部弹层', () => {
@@ -85,26 +106,32 @@ test('我的手账：拆成手账 / 日程与提醒两个页签，表单全部�
   assert.ok(sliceBetween(js, 'function renderLifeSchedule(', 'function renderTrustSheet(').includes('data-export-kind="notes"'));
 });
 
-test('授权与审计收回房间，设置页改为四组摘要行加底部弹层编辑', () => {
-  const room = sliceBetween(html, 'data-view="room"', 'data-view="watch"');
+test('设置彻底列表化，人设与记忆合并进头像身份页，授权审计收回房间', () => {
+  const room = sliceBetween(html, 'data-view="room"', 'data-view="friends"');
   assert.ok(room.includes('id="roomTrustBtn"'));
   assert.ok(room.includes('id="roomTrustSummary"'));
+  assert.ok(room.includes('id="roomTrustFold"'));
+  assert.ok(room.includes('id="roomSkillsFold"'));
   assert.ok(html.includes('id="trustMask"'));
   assert.ok(html.includes('id="trustContent"'));
   assert.match(js, /function openTrustSheet\(/);
   assert.match(js, /function renderTrustSheet\(/);
   assert.ok(!sliceBetween(js, 'function renderLifeJournal(', 'function renderTrustSheet(').includes('有效授权'), '手账页不再混入授权审计');
 
-  const settings = sliceBetween(html, 'data-view="settings"', '<nav class="tabbar"');
-  for (const title of ['账号与宠物', '陪伴与通知', '应用', '数据与关于']) {
+  const settings = sliceBetween(html, 'data-view="settings"', 'id="drawerMask"');
+  for (const title of ['宠物与陪伴', '应用与账号']) {
     assert.ok(settings.includes(title), '设置缺少分组 ' + title);
   }
+  assert.ok(settings.includes('id="settingsBackBtn"'));
   assert.ok(settings.includes('id="openPetProfileBtn"'));
-  assert.ok(settings.includes('id="openPersonaBtn"'));
   assert.ok(settings.includes('id="openPrefsBtn"'));
-  assert.ok(settings.includes('id="openOwnerMemoryBtn"'));
-  assert.ok(settings.includes('id="ttsToggle"'));
+  assert.ok(settings.includes('id="openNotifySettingsBtn"'));
+  assert.ok(settings.includes('id="openAboutSheetBtn"'));
+  assert.ok(settings.includes('id="openInviteSheetBtn"'));
   assert.ok(settings.includes('id="openFeedbackBtn"'));
+  assert.ok(!settings.includes('id="openPersonaBtn"'), '人设入口移到身份页');
+  assert.ok(!settings.includes('id="openOwnerMemoryBtn"'), '记忆入口移到身份页');
+  assert.ok(!settings.includes('id="ttsToggle"'), '通知开关进二级弹层');
   assert.ok(!settings.includes('id="settingsPersonaTagline"'));
   assert.ok(!settings.includes('id="settingsPetName"'));
   assert.ok(!settings.includes('id="savePersonaBtn"'));
@@ -114,10 +141,33 @@ test('授权与审计收回房间，设置页改为四组摘要行加底部弹�
   assert.ok(html.includes('id="settingsPetName"'));
   assert.ok(html.includes('id="savePersonaBtn"'));
   assert.ok(html.includes('id="savePetBtn"'));
+
+  const identity = sliceBetween(html, 'id="petStatusMask"', 'id="petProfileMask"');
+  assert.ok(identity.includes('id="identityEditPetBtn"'));
+  assert.ok(identity.includes('id="openPersonaBtn"'));
+  assert.ok(identity.includes('id="openOwnerMemoryBtn"'));
+  assert.ok(identity.includes('id="companionTag"'));
+  assert.ok(identity.includes('id="identityPersonaSummary"'));
+  assert.ok(identity.includes('id="identityMemorySummary"'));
+
+  const notifySheet = sliceBetween(html, 'id="notifySettingsMask"', 'id="aboutSettingsMask"');
+  assert.ok(notifySheet.includes('id="ttsToggle"'));
+  assert.ok(notifySheet.includes('id="knockPermissionBtn"'));
+  assert.ok(notifySheet.includes('id="autoVisitToggle"'));
+  const aboutSheet = sliceBetween(html, 'id="aboutSettingsMask"', 'id="inviteMask"');
+  assert.ok(aboutSheet.includes('id="checkUpdateBtn"'));
+  assert.ok(aboutSheet.includes('id="installUpdateBtn"'));
+  assert.ok(aboutSheet.includes('id="settingsModelLabel"'));
+  assert.ok(aboutSheet.includes('id="resetDataBtn"'));
+  const inviteSheet = sliceBetween(html, 'id="inviteMask"', 'id="toast"');
+  assert.ok(inviteSheet.includes('id="shareInviteBtn"'));
+  assert.ok(inviteSheet.includes('id="settingsInviteHint"'));
+
   assert.match(js, /function openPersonaSheet\(/);
   assert.match(js, /function openPetProfileSheet\(/);
-  assert.match(js, /personaSummaryEl/);
-  assert.match(js, /prefsSummaryEl/);
+  assert.match(js, /function renderIdentitySummaries\(/);
+  assert.match(js, /identityPersonaSummary/);
+  assert.match(js, /identityMemorySummary/);
 });
 
 test('聊天优先样式：首页聊天填满剩余高度，键盘弹出只隐藏顶部身份条和底栏', () => {
@@ -132,4 +182,8 @@ test('聊天优先样式：首页聊天填满剩余高度，键盘弹出只隐�
   assert.match(css, /\.life-tabs\s*\{/);
   assert.match(css, /\.settings-entry\s*\{/);
   assert.match(css, /\.trust-sheet-section\s*\{/);
+  assert.match(css, /\.drawer-mask\s*\{/);
+  assert.match(css, /\.room-segment\s*\{/);
+  assert.match(css, /\.identity-mask\s*\{/);
+  assert.match(css, /\.settings-row-btn\s*\{/);
 });

@@ -1,5 +1,5 @@
 /* 连宠 PWA Service Worker：网络优先，离线回落静态壳 */
-const CACHE_NAME = 'lianchong-v9';
+const CACHE_NAME = 'lianchong-v10';
 const SHELL = [
   './',
   './index.html',
