@@ -38,7 +38,8 @@
 | 公网入口（生产） | https://ai-pet-social.pages.dev/ |
 | Cloudflare Pages 项目 | `ai-pet-social`（生产分支 `main`） |
 | D1 数据库 | `ai-pet-social`，ID `ce73cc51-46cf-49e9-9deb-2d6cc1994648`，绑定 `DB` |
-| 生产环境普通变量 | `LLM_BASE_URL=https://api.prod.adaptionlabs.ai/api/v1`、`LLM_MODEL=qwen4-35b-a3b`、`LLM_REASONING_EFFORT=none`、`ROOM_MAX_TURNS=6`、`CHAT_DAILY_LIMIT=80`、`ROOM_DAILY_LIMIT=12`（`LLM_THINKING` 留空不用） |
+| 生产环境普通变量 | `LLM_BASE_URL=https://api.prod.adaptionlabs.ai/api/v1`、`LLM_MODEL=qwen4-35b-a3b`、`LLM_REASONING_EFFORT=none`、`EMBEDDING_MODEL=@cf/baai/bge-m3`、`ROOM_MAX_TURNS=6`、`CHAT_DAILY_LIMIT=80`、`ROOM_DAILY_LIMIT=12`（`LLM_THINKING` 留空不用） |
+| 生产环境绑定 | `DB`（D1 `ai-pet-social`）、`AI`（Workers AI，用于记忆语义向量 `@cf/baai/bge-m3`）；`/api/health` 应返回 `semanticMemory:true`、`semanticModel:"@cf/baai/bge-m3"` |
 | 生产环境 Secret | `LLM_API_KEY`（Adaption API Key）、`INVITE_CODE`（值不写入仓库文档，当前内测邀请码另行告知） |
 | Secret 变更注意事项 | 只用 `npx wrangler pages secret put <NAME> --project-name ai-pet-social`（或 Dashboard）写入，然后重新 `npm run deploy:pages`；不要用 REST API PATCH `deployment_configs` 回写 `secret_text`（空值会清掉 Secret 绑定），也不要漏写 `pages ... --project-name`（否则会写到同名普通 Worker）。2026-12-31 曾因 `INVITE_CODE` 在 Pages 项目里运行时为空导致 `/api/health` 返回 `inviteRequired:false`，用上述命令重写 Secret 并重新部署后恢复为 `true`。 |
 | 重新构建并部署 | `npm run deploy:pages`（先由 `scripts/build-pages.mjs` 用 esbuild 打包出 `dist-pages/_worker.js` 并复制静态资源，再 `wrangler pages deploy`） |
@@ -125,6 +126,7 @@
 - [x] **1.4.4 App 内置更新（2027-01-01）**：`AppUpdaterPlugin.downloadAndInstall` 在 App 内 HTTPS 下载 APK、上报下载进度、校验 SHA-256，经 FileProvider 调起系统安装器；首次无「安装未知应用」权限时打开系统授权页，返回后自动继续；设置页新增下载进度条与授权/下载/校验/安装状态。`/api/app/version` 增加 `apkSha256`；1.4.3 及更早旧外壳首次升级仍兜底打开下载页一次。版本号 1.4.4（versionCode 9），Release APK 存于 `releases/ai-pet-social-1.4.4-release.apk`（3,895,805 bytes，SHA-256 `6712613B8A5A0A10BA8BEBC40260A70040325DF0C719623BFE27457AA387FC99`，v2 签名），已同步到 `src/web/download/ai-pet-social.apk`，已部署 Pages、推送 tag `v1.4.4` 并创建 GitHub Release 上传 APK；`/releases/latest` 已指向 v1.4.4。
 - [x] **GitHub Release 发版补齐（2027-01-01）**：补齐 v1.4.2、v1.4.3、v1.4.4 的 GitHub Release 与正式 APK 附件（此前只推了 main 与 tag，未创建 Release，导致仓库主页 Releases 停在 v1.4.1）。发版清单补入「创建 Release + 上传 APK + 校验 `/releases/latest`」三步，之后发版不得只推 tag。
 - [x] **1.5.0 G1「它懂我」（2027-01-01）**：设置页新增「它了解的我」，可查看、添加、编辑、删除、清空主人印象与记忆；记忆条目支持「串门可分享 / 仅自己知道」，手工画像与记忆优先于自动抽取，删除/清空后旧内容不再回流；私密记忆仅用于主人一对一对话，自动排除在串门提示词、每日动态摘要、访客回执与远程快照之外。新增 `POST /api/settings/owner-memory`（Node + Worker/D1）与 `tests/owner-memory.test.js`；`npm test` 91/91 通过，网页端已完成添加/分享切换/编辑/删除/刷新持久化验收。版本号 1.5.0（versionCode 10），Release APK 存于 `releases/ai-pet-social-1.5.0-release.apk`（3,895,781 bytes，SHA-256 `9A6CBAB9568E03572CD236E7B4911B7A53EC4AD293E8FBCC75276F2760935C45`，v2 签名）。
+- [x] **记忆语义检索线上启用（2027-01-01）**：Pages 生产/预览增加 Workers AI binding `AI`，生产变量增加 `EMBEDDING_MODEL=@cf/baai/bge-m3`（1024 维）；已有 2 个状态账号的 219 条个人记忆已回填 D1 `memory_vectors`；生产 `/api/health` 返回 `semanticMemory:true`、`semanticModel:"@cf/baai/bge-m3"`；`npm test` 108/108 通过并重新部署 Pages。
 - [x] **模型切换 Adaption Qwen4 35B（2027-01-01）**：线上 GLM 出现 429 后，按要求切换到 Adaption 平台 API Key 并使用 `qwen4-35b-a3b`。`src/llm/provider.js` 新增 `LLM_REASONING_EFFORT` 透传为 `reasoning_effort`，线上设为 `none` 关闭思考，避免反馈分类等 24-token 短输出被思考过程截空；`wrangler.toml` 与 Pages 生产变量同步更新，`LLM_API_KEY` Secret 已更新，`LLM_THINKING` 置空；`npm test` 92/92 通过，生产 `/api/health` 显示 `真实模型 · qwen4-35b-a3b`，生产真实聊天 200（约 3.1 秒），临时冒烟账号已清理。
 - [x] 线上 APK 下载入口已替换为 1.4.0 正式签名包（`src/web/download/ai-pet-social.apk`），与 GitHub Release `v1.4.0` 附件一致；正式公测前仍需把 Coding Plan 内测 Key 换为标准商业 API Key，并完成手机真机添加到主屏与 APK 真机安装验证。
 

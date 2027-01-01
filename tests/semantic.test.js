@@ -192,6 +192,10 @@ test('Slice 3 接线：D1 独立向量表/迁移、Worker 语义召回与后台�
   assert.match(worker, /syncMemoryVectors\(\{ embedder, userStore, userId, agent: owner \}\)/);
   assert.match(worker, /semanticScores,/);
   assert.match(worker, /clearMemoryVectors\(userId\)/);
+  assert.match(worker, /semanticMemory: Boolean\(embedder\)/);
+  assert.match(worker, /semanticModel: embedder \? embedder\.model : ''/);
+  assert.match(read('wrangler.toml'), /EMBEDDING_MODEL = "@cf\/baai\/bge-m3"/);
+  assert.match(read('wrangler.toml'), /\[ai\]\s*binding = "AI"/);
   assert.match(read('src/core/pet-service.js'), /semanticScores: options\.semanticScores/);
   assert.match(read('.env.example'), /EMBEDDING_MODEL/);
   assert.match(read('src/llm/embeddings.js'), /EMBEDDING_MODEL/);

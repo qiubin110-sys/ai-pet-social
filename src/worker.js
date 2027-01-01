@@ -431,6 +431,8 @@ export default {
           multiUser: true,
           runtime: 'worker',
           inviteRequired: Boolean(String(env.INVITE_CODE || '').trim()),
+          semanticMemory: Boolean(embedder),
+          semanticModel: embedder ? embedder.model : '',
         });
       }
 

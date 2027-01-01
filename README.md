@@ -112,6 +112,7 @@ ai-pet-social/
 | `LLM_MODEL` | 本地 + 云端 | 否 | `qwen4-35b-a3b` | 模型名（Adaption Qwen4 35B） |
 | `LLM_REASONING_EFFORT` | 本地 + 云端 | 否 | `none` | OpenAI 兼容的推理强度开关；Qwen4 用 `none` 关闭思考，避免反馈分类等短输出调用被思考过程截空。设置后不再发送旧的 `thinking` 字段 |
 | `LLM_THINKING` | 本地 + 云端 | 否 | 空 | 旧版智谱 GLM 思考模式开关（可选，仅当模型支持 `thinking.type` 时填写；当前线上不使用） |
+| `EMBEDDING_MODEL` | 云端（Workers AI） | 否 | `@cf/baai/bge-m3` | 记忆语义检索向量模型；留空时自动回退「关键词 + 重要度 + 新近度」。Cloudflare Pages 需同时配置 Workers AI binding（变量名 `AI`） |
 | `INVITE_CODE` | 本地 + 云端 | **是（Cloud Secret）** | 空 | 管理员/兜底总邀请码；本地留空不校验（开放注册），公网部署时设置。每个已注册用户另有自己的个人邀请码，默认最多邀请 5 人 |
 | `PUBLIC_APP_URL` | 本地 + 云端 | 否 | `https://ai-pet-social.pages.dev` | 生成个人邀请分享链接（`?invite=个人码`）的站点根地址；留空时使用当前请求的 origin |
 | `INVITE_MAX_USES` | 本地 + 云端 | 否 | `5` | 每个个人邀请码最多可成功邀请的人数（范围 1–50；仅成功注册计数） |
@@ -124,7 +125,7 @@ ai-pet-social/
 | `MAX_TURNS` | 本地 | 否 | `6` | 本地房间最大轮数 |
 | `APP_URL` / `SMOKE_INVITE_CODE` / `SMOKE_PORT` | 冒烟脚本 | 否 | `https://ai-pet-social.pages.dev/` / 空 / `8787` | `scripts/cloud-smoke.mjs`、`scripts/ui-smoke*.mjs` 使用 |
 
-Cloudflare 绑定（非环境变量，由 `wrangler.toml` 声明）：`DB`（D1）、`ASSETS`（静态资源）。
+Cloudflare 绑定（非环境变量，由 `wrangler.toml` 声明）：`DB`（D1）、`ASSETS`（静态资源）、`AI`（Workers AI 语义向量）。Pages 项目需在绑定中配置同名 `AI`，部署后 `/api/health` 的 `semanticMemory` 应为 `true`。
 
 ---
 
@@ -167,7 +168,8 @@ npx wrangler d1 execute ai-pet-social --remote --file=db/schema.sql
 # 首次：写入生产密钥（值不落盘、不进仓库）
 npx wrangler pages secret put LLM_API_KEY --project-name ai-pet-social
 npx wrangler pages secret put INVITE_CODE --project-name ai-pet-social
-# 普通变量 LLM_BASE_URL / LLM_MODEL / LLM_REASONING_EFFORT / ROOM_MAX_TURNS / CHAT_DAILY_LIMIT / ROOM_DAILY_LIMIT 已在 wrangler.toml [vars]，并同步到 Cloudflare Pages 生产环境变量
+# 普通变量 LLM_BASE_URL / LLM_MODEL / LLM_REASONING_EFFORT / EMBEDDING_MODEL / ROOM_MAX_TURNS / CHAT_DAILY_LIMIT / ROOM_DAILY_LIMIT 已在 wrangler.toml [vars]，并同步到 Cloudflare Pages 生产环境变量
+# Pages 生产/预览绑定中配置 Workers AI，变量名 AI；向量表使用 db/migrations/20270101-memory-vectors.sql
 
 # 构建并部署（esbuild 打包 dist-pages/_worker.js + 复制 src/web 静态资源，再发布到 Pages 生产分支 main）
 npm run deploy:pages
@@ -393,6 +395,7 @@ Get-FileHash mobile\android\app\build\outputs\apk\release\app-release.apk -Algor
 - 2027-01-01：调整首页与本事入口（1.4.3）：移除首页问天气/读网页/随便聊聊快捷按钮；技能统一归到「我的房间 · 它的本事」，已学会技能新增轻量「试试」填入示例；首页聊天卡弹性铺满视口，消除底部空白
 - 2027-01-01：App 内置更新（1.4.4）：`AppUpdaterPlugin` 新增 `downloadAndInstall`（HTTPS 下载、SHA-256 校验、缓存复用、FileProvider 调起系统安装器、未知来源授权回调让用户返回后自动继续）；设置页新增下载进度条与校验/等待授权/失败状态文本；`/api/app/version` 增加 `apkSha256`；Manifest 增加 `REQUEST_INSTALL_PACKAGES` 与安装器包可见性声明
 - 2027-01-01：G1「它懂我」（1.5.0）：新增 `POST /api/settings/owner-memory`（Node + Worker/D1）与前端「它了解的我」底部弹层；主人印象与 `memory.facts` 增加来源、可分享范围和删除屏蔽；自动抽取/画像整理排除私密与已删除内容，私密记忆只进主人对话，不进入串门提示词、每日动态摘要与访客回执；新增 `tests/owner-memory.test.js` 覆盖边界、手动管理、双账号串门隐私 E2E 与接口持久化
+- 2027-01-01：记忆语义检索线上启用：Cloudflare Pages 生产配置 Workers AI binding `AI` 与 `EMBEDDING_MODEL=@cf/baai/bge-m3`（1024 维）；`/api/health` 新增 `semanticMemory` / `semanticModel` 状态；已有 2 个账号的 219 条个人记忆已回填到 D1 `memory_vectors`，线上真实中文语义相似度验证通过（相关句 0.7749 / 无关句 0.4397）
 - 2027-01-01：线上模型由智谱 GLM-4.7 切换为 Adaption 托管的 Qwen4 35B（`qwen4-35b-a3b`）：`wrangler.toml` 与 Pages 生产变量更新为 `https://api.prod.adaptionlabs.ai/api/v1`，新增 `LLM_REASONING_EFFORT=none` 透传 `reasoning_effort` 以关闭思考，避免反馈分类等 24-token 短输出返回空内容；`LLM_API_KEY` 已更新为 Adaption API Key（仅存 Cloudflare Secret）；线上真实聊天验证通过，测试账号已清理
 
 ---
