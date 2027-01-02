@@ -442,8 +442,7 @@
     var screen = $('#authScreen');
     var phone = $('#phone');
     if (phone) {
-      // 先撤掉启动层并保持 auth-locked，再显示登录页，避免主界面占位内容露出一帧
-      phone.classList.remove('booting');
+      // 先加 auth-locked 隐藏主界面占位内容，再显示登录页
       phone.classList.remove('onboarding-locked');
       phone.classList.add('auth-locked');
     }
@@ -520,7 +519,6 @@
     hideAuth();
     var phone = $('#phone');
     if (phone) {
-      phone.classList.remove('booting');
       phone.classList.remove('auth-locked');
       phone.classList.remove('onboarding-locked');
     }
@@ -530,7 +528,6 @@
     hideAuth();
     var phone = $('#phone');
     if (phone) {
-      phone.classList.remove('booting');
       phone.classList.remove('auth-locked');
       phone.classList.add('onboarding-locked');
     }
@@ -566,7 +563,7 @@
     inviteInfo = null;
     inviteInfoLoading = null;
     inviteInfoLoadFailed = false;
-    // 这里不再提前 hideAuth：没有 state 时页面保持 booting，直到 /api/state 渲染完成
+    // 不提前 hideAuth：启动首屏直接进入聊天主页，等 /api/state 渲染完成后再同步刷新界面
     autoUpdateChecked = false;
     dailyTriggered = false;
     dailyBusy = false;
